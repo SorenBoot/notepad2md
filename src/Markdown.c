@@ -20,6 +20,10 @@
 
 #include "md4c.h"
 #include "Markdown.h"
+#include "MdTools.h"
+
+
+int g_bMarkdownDark = 0;
 
 
 /* ---- 内部：动态输出缓冲区 ---------------------------------------------- */
@@ -179,6 +183,12 @@ typedef struct tagMDCTX {
   OUTBUF      body;
   const char *copyLabel;    /* UTF-8，非 NULL */
   const char *copiedLabel;  /* UTF-8，非 NULL */
+  /* 标题锚点：标题内的纯文本攒在 heading 里，离开标题时生成 slug，
+     插回 "<hN" 与 ">" 之间（headingTagEnd = '>' 所在偏移） */
+  BOOL        inHeading;
+  int         headingTagEnd;
+  OUTBUF      heading;
+  MD_SLUGCTX  slugs;
 } MDCTX;
 
 
@@ -215,6 +225,11 @@ static int cb_enter_block(MD_BLOCKTYPE type, void *detail, void *userdata)
       if (d->level > 6) d->level = 6;
       snprintf(tag, sizeof(tag), "<h%d>", d->level);
       outbuf_puts(ob, tag);
+      ctx->inHeading = TRUE;
+      ctx->headingTagEnd = ob->len - 1;
+      ctx->heading.len = 0;
+      if (ctx->heading.data)
+        ctx->heading.data[0] = '\0';
       break;
     }
     case MD_BLOCK_CODE: {
@@ -301,6 +316,29 @@ static int cb_leave_block(MD_BLOCKTYPE type, void *detail, void *userdata)
       if (lv > 6) lv = 6;
       snprintf(tag, sizeof(tag), "</h%d>", lv);
       outbuf_puts(ob, tag);
+      if (ctx->inHeading && !ctx->heading.failed && !ob->failed) {
+        char slug[256];
+        size_t n = Md_Slug(&ctx->slugs, ctx->heading.data ? ctx->heading.data : "",
+                           (size_t)ctx->heading.len, slug, sizeof(slug));
+        if (n >= sizeof(slug))
+          n = sizeof(slug) - 1;
+        if (n > 0) {
+          /* id=" + escaped slug + " ; slug chars are [a-z0-9-_] or UTF-8, only '"' / '&' / '<' need care */
+          OUTBUF attr;
+          outbuf_init(&attr);
+          outbuf_puts(&attr, " id=\"");
+          outbuf_append_escaped(&attr, slug, (int)n);
+          outbuf_puts(&attr, "\"");
+          if (!attr.failed && outbuf_reserve(ob, attr.len)) {
+            int at = ctx->headingTagEnd;
+            memmove(ob->data + at + attr.len, ob->data + at, ob->len - at + 1);
+            memcpy(ob->data + at, attr.data, attr.len);
+            ob->len += attr.len;
+          }
+          outbuf_free(&attr);
+        }
+      }
+      ctx->inHeading = FALSE;
       break;
     }
     case MD_BLOCK_CODE:   outbuf_puts(ob, "</code></pre></div>"); break;
@@ -399,6 +437,10 @@ static int cb_text(MD_TEXTTYPE type, const MD_CHAR *text, MD_SIZE size, void *us
   MDCTX *ctx = (MDCTX*)userdata;
   OUTBUF *ob = &ctx->body;
 
+  if (ctx->inHeading && !ctx->heading.failed &&
+      (type == MD_TEXT_NORMAL || type == MD_TEXT_CODE || type == MD_TEXT_ENTITY))
+    outbuf_append(&ctx->heading, text, (int)size);
+
   switch (type) {
     case MD_TEXT_NORMAL:
     case MD_TEXT_CODE:
@@ -457,13 +499,36 @@ static void render_debug_log(const char *msg, const char *text, MD_SIZE size)
 /*
   内部：把 Markdown 解析成 body 片段，写入 ctx->body。
 */
-static BOOL render_body(const char *mdtext, MDCTX *ctx)
+static BOOL render_body(const char *mdtext, size_t cb, MDCTX *ctx)
 {
   MD_PARSER parser;
   MD_SIZE size;
   int rc;
+  char *pszClean = NULL;
 
-  size = (MD_SIZE)strlen(mdtext);
+  /* 内嵌 NUL 换成 U+FFFD，否则 NUL 之后的内容无法正常显示 */
+  if (cb && memchr(mdtext, 0, cb)) {
+    size_t i, n = 0, nul = 0;
+    for (i = 0; i < cb; i++)
+      if (!mdtext[i]) nul++;
+    pszClean = (char *)malloc(cb + nul * 2 + 1);
+    if (!pszClean)
+      return FALSE;
+    for (i = 0; i < cb; i++) {
+      if (mdtext[i]) {
+        pszClean[n++] = mdtext[i];
+      } else {
+        pszClean[n++] = (char)0xEF;
+        pszClean[n++] = (char)0xBF;
+        pszClean[n++] = (char)0xBD;
+      }
+    }
+    pszClean[n] = 0;
+    mdtext = pszClean;
+    cb = n;
+  }
+
+  size = (MD_SIZE)cb;
 
   memset(&parser, 0, sizeof(parser));
   parser.abi_version          = 0;
@@ -485,9 +550,11 @@ static BOOL render_body(const char *mdtext, MDCTX *ctx)
 
   if (rc != 0 || ctx->body.failed) {
     render_debug_log("md_parse failed rc=", mdtext, size);
+    free(pszClean);
     return FALSE;
   }
 
+  free(pszClean);
   return TRUE;
 }
 
@@ -505,6 +572,16 @@ char* Markdown_RenderFragmentEx(const char *mdtext,
                                 const char *copyLabelUtf8,
                                 const char *copiedLabelUtf8)
 {
+  if (!mdtext)
+    return NULL;
+  return Markdown_RenderFragmentExN(mdtext, strlen(mdtext), copyLabelUtf8, copiedLabelUtf8);
+}
+
+
+char* Markdown_RenderFragmentExN(const char *mdtext, size_t cb,
+                                 const char *copyLabelUtf8,
+                                 const char *copiedLabelUtf8)
+{
   MDCTX ctx;
 
   if (!mdtext)
@@ -518,12 +595,18 @@ char* Markdown_RenderFragmentEx(const char *mdtext,
   outbuf_init(&ctx.body);
   if (ctx.body.failed)
     return NULL;
+  outbuf_init(&ctx.heading);
+  Md_SlugInit(&ctx.slugs);
 
-  if (!render_body(mdtext, &ctx)) {
+  if (!render_body(mdtext, cb, &ctx)) {
     outbuf_free(&ctx.body);
+    outbuf_free(&ctx.heading);
+    Md_SlugFree(&ctx.slugs);
     return NULL;
   }
 
+  outbuf_free(&ctx.heading);
+  Md_SlugFree(&ctx.slugs);
   return ctx.body.data;   /* 所有权转移给调用方 */
 }
 
@@ -547,9 +630,19 @@ char* Markdown_RenderEx(const char *mdtext,
                        const char *copyLabelUtf8,
                        const char *copiedLabelUtf8)
 {
+  if (!mdtext)
+    return NULL;
+  return Markdown_RenderExN(mdtext, strlen(mdtext), copyLabelUtf8, copiedLabelUtf8);
+}
+
+
+char* Markdown_RenderExN(const char *mdtext, size_t cb,
+                         const char *copyLabelUtf8,
+                         const char *copiedLabelUtf8)
+{
   char *frag;
 
-  frag = Markdown_RenderFragmentEx(mdtext, copyLabelUtf8, copiedLabelUtf8);
+  frag = Markdown_RenderFragmentExN(mdtext, cb, copyLabelUtf8, copiedLabelUtf8);
   if (!frag)
     return NULL;
 
@@ -689,7 +782,25 @@ char* Markdown_RenderEx(const char *mdtext,
       "hr{border:none;border-top:1px solid #d8dee4;margin:16px 0;}\n"
       "img{max-width:100%;height:auto;}\n"
       "del{color:#8c959f;}\n"
-      "</style>\n"
+      "</style>\n");
+
+    if (g_bMarkdownDark)
+      outbuf_puts(&doc,
+        "<style>\n"
+        "body{color:#d4d4d4;background:#1e1e1e;}\n"
+        "h1{border-bottom-color:#3c3c3c;}h2{border-bottom-color:#333;}h6{color:#9a9a9a;}\n"
+        "a{color:#4fa3f7;}\n"
+        "code{background:#2d2d2d;}\n"
+        "pre{background:#252526;border-color:#3c3c3c;}\n"
+        ".codeblock-head{background:#2d2d30;border-color:#3c3c3c;color:#bbb;}\n"
+        ".codeblock-copy{background:#3a3a3a;color:#ddd;border-color:#555;}\n"
+        "blockquote{color:#a0a0a0;border-left-color:#4a4a4a;}\n"
+        "table td,table th{border-color:#3c3c3c;}\n"
+        "th{background:#2a2d2e;}tr:nth-child(2n){background:#232323;}\n"
+        "hr{border-top-color:#3c3c3c;}del{color:#7a7a7a;}\n"
+        "</style>\n");
+
+    outbuf_puts(&doc,
       "</head>\n"
       "<body>\n"
       "<div id=\"md-content\">\n");

@@ -9,7 +9,8 @@
 *     · 不建任何新窗口/控件，输出复用 MSHTML 预览窗格
 *     · 子进程 → 双管道 → 读线程 → PostMessage → 主线程追加 DOM
 *     · 只支持 4 个变量：%FILE% %DIR% %NAME% %EXT%
-*     · 5000 行截断；UTF-8 严格校验优先，失败回退系统 ACP
+*     · 5000 行截断；含多字节的合法 UTF-8 行按 UTF-8，其余按 OEM(cmd)/ACP
+*       解，可由 runcmd.ini [options] encoding 覆盖
 *
 *   为什么追加而不是每次重建 innerHTML：
 *     每次重设 #runlog 的 innerHTML 是 O(n) 字符串解析，1 万行时累计 O(n²)，
@@ -63,7 +64,14 @@ static BOOL   g_bOutputMode    = FALSE;   /* 预览窗格归运行输出所有 *
    DOM 的水位，flush 只发新增部分，整页重建后从 0 整体重发。
    这样重放的是原始 HTML，不用再一次转义（转义会把 <span> 打回纯文本）。*/
 static int    g_cbDeltaSent = 0;
-static int    g_iLogEnc = 0;   /* 输出编码：0=自动 1=UTF-8 2=ACP（runcmd.ini 可覆盖）*/
+/* 本次运行的编码（runcmd.ini [options] encoding / encoding.<ext> 决定）：
+   g_uForceCP  非 0 = 强制按此代码页解输出、编 stdin（CP_UTF8 或 legacy 代码页）
+   g_uLegacyCP 自动模式下非 UTF-8 行用的代码页（cmd/bat 用 OEM，其它用 ACP）
+   g_bSeenUtf8/g_bSeenLegacy 本次运行的粘滞判定，ResetSession 清零 */
+static UINT   g_uForceCP    = 0;
+static UINT   g_uLegacyCP   = 0;
+static BOOL   g_bSeenUtf8   = FALSE;
+static BOOL   g_bSeenLegacy = FALSE;
 static BOOL   g_bRunningShown  = FALSE;   /* 输出文档外壳是否已灌入 */
 
 static HANDLE g_hProc     = NULL;
@@ -217,79 +225,144 @@ static BOOL AppendWithEnc(char **dst, int *pLen, int *pCap,
   return ok;
 }
 
-/* 统计宽串里 CJK 字数与「可疑区」字数（U+0080..U+07FF）。
-   可疑区就是 GBK 字节被误当 UTF-8 解出来的典型落点。 */
-static void ScoreWide(const WCHAR *w, int n, int *pCjk, int *pSus)
+static UINT LegacyCP(void)
 {
-  int i, cjk = 0, sus = 0;
-  for (i = 0; i < n; i++) {
-    WCHAR c = w[i];
-    if ((c >= 0x3040 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) ||
-        (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF))
-      cjk++;
-    else if (c >= 0x0080 && c <= 0x07FF)
-      sus++;
-  }
-  *pCjk = cjk;
-  *pSus = sus;
+  if (g_uForceCP)
+    return g_uForceCP;
+  return g_uLegacyCP ? g_uLegacyCP : GetACP();
 }
 
-/* 判定这行该按 UTF-8 还是 ACP 解。
+static BOOL HasHighByte(const char *s, int n)
+{
+  int i;
+  for (i = 0; i < n; i++)
+    if ((unsigned char)s[i] >= 0x80)
+      return TRUE;
+  return FALSE;
+}
 
-   为什么不能只做「UTF-8 严格校验」：GBK 中文的字节经常本身就是合法
-   UTF-8 序列（例如 中文 = d6 d0 ce c4），严格校验会通过，然后被解成
-   一串希腊/西里尔字母 —— 就是用户看到的乱码。所以要再看解出来的字
-   落在哪个区：出现 CJK 才是真 UTF-8；只有可疑区、且按 ACP 解能解出
-   CJK，就说明原本是 ACP。 */
+static BOOL IsCjkWide(WCHAR c)
+{
+  return (c >= 0x3040 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) ||
+         (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF);
+}
+
+/* 本次运行已判定 legacy、还没见过 UTF-8 时，合法 UTF-8 行只在这种情况下
+   改判 legacy：UTF-8 解出的非 ASCII 全在 U+0080..07FF，且按 legacy 代码页
+   能无错解码、解出的非 ASCII 全是 CJK。典型是 GBK「执」= d6 b4，恰好是
+   合法 UTF-8 U+05B4。café/©/привет 在 UTF-8 运行里不受影响。 */
+static BOOL LegacyLooksBetter(const char *src, int n, UINT uCP)
+{
+  WCHAR wbuf[RUNCMD_LINE_BUF];
+  int i, cch;
+
+  cch = MultiByteToWideChar(CP_UTF8,0,src,n,wbuf,COUNTOF(wbuf));
+  if (cch <= 0)
+    return FALSE;
+  for (i = 0; i < cch; i++)
+    if (wbuf[i] >= 0x0800)
+      return FALSE;
+
+  cch = MultiByteToWideChar(uCP,MB_ERR_INVALID_CHARS,src,n,wbuf,COUNTOF(wbuf));
+  if (cch <= 0)
+    return FALSE;
+  for (i = 0; i < cch; i++)
+    if (wbuf[i] >= 0x80 && !IsCjkWide(wbuf[i]))
+      return FALSE;
+  return TRUE;
+}
+
+/* 判定这行按 UTF-8 解还是按 legacy 代码页解（会更新本次运行的粘滞状态）。
+   规则：配置强制则照办；含多字节的合法 UTF-8 → UTF-8；否则 → legacy。 */
 static BOOL LooksLikeUtf8(const char *src, int n)
 {
-  int cchW, cjk = 0, sus = 0, cjkA = 0, susA = 0;
-  WCHAR *pwch;
-  BOOL b;
-
-  if (g_iLogEnc == 2)
+  if (g_uForceCP)
+    return g_uForceCP == CP_UTF8;
+  if (!HasHighByte(src,n))
+    return TRUE;
+  if (!Utf8IsValid(src,n)) {
+    g_bSeenLegacy = TRUE;
     return FALSE;
-  if (g_iLogEnc == 1)
-    return TRUE;
-  if (!Utf8IsValid(src,n))
+  }
+  if (g_bSeenLegacy && !g_bSeenUtf8 && LegacyLooksBetter(src,n,LegacyCP()))
     return FALSE;
-
-  cchW = MultiByteToWideChar(CP_UTF8,0,src,n,NULL,0);
-  if (cchW <= 0)
-    return TRUE;
-  pwch = (WCHAR*)malloc(((size_t)cchW + 1) * sizeof(WCHAR));
-  if (!pwch)
-    return TRUE;
-  MultiByteToWideChar(CP_UTF8,0,src,n,pwch,cchW);
-  ScoreWide(pwch,cchW,&cjk,&sus);
-  free(pwch);
-
-  if (cjk > 0 || sus == 0)
-    return TRUE;
-
-  /* 只有可疑区：按 ACP 再解一次，能出 CJK 就判给 ACP */
-  cchW = MultiByteToWideChar(CP_ACP,0,src,n,NULL,0);
-  if (cchW <= 0)
-    return TRUE;
-  pwch = (WCHAR*)malloc(((size_t)cchW + 1) * sizeof(WCHAR));
-  if (!pwch)
-    return TRUE;
-  MultiByteToWideChar(CP_ACP,0,src,n,pwch,cchW);
-  ScoreWide(pwch,cchW,&cjkA,&susA);
-  free(pwch);
-  b = (BOOL)(cjkA <= cjk);
-  return b;
+  g_bSeenUtf8 = TRUE;
+  return TRUE;
 }
 
-/* 追加解码后的文本。编码判定见 LooksLikeUtf8。 */
 static BOOL AppendDecoded(char **dst, int *pLen, int *pCap,
                           const char *src, int n)
 {
   if (n <= 0)
     return TRUE;
-  if (LooksLikeUtf8(src,n))
+  if (LooksLikeUtf8(src,n)) {
+    if (g_uForceCP == CP_UTF8 && !Utf8IsValid(src,n))
+      return AppendWithEnc(dst,pLen,pCap,src,n,CP_UTF8);
     return BufAppend(dst,pLen,pCap,src,n);
-  return AppendWithEnc(dst,pLen,pCap,src,n,CP_ACP);
+  }
+  return AppendWithEnc(dst,pLen,pCap,src,n,LegacyCP());
+}
+
+/* stdin 用的代码页：跟输出解码一致 */
+static UINT StdinCP(void)
+{
+  if (g_uForceCP)
+    return g_uForceCP;
+  if (g_bSeenUtf8 && !g_bSeenLegacy)
+    return CP_UTF8;
+  return LegacyCP();
+}
+
+/* 超长行切段时退回到字符边界，返回可安全切出的字节数。
+   uForceCP 非 0 时只按它判断；否则先看是不是 UTF-8，不是再按 legacy DBCS 走。
+   GB18030 的 4 字节序列不处理（IsDBCSLeadByteEx 只认双字节）。 */
+static int Utf8CutLen(const unsigned char *s, int n)
+{
+  int k = 0, lead, need;
+  while (k < 3 && k < n && (s[n - 1 - k] & 0xC0) == 0x80)
+    k++;
+  if (k >= n)
+    return n;
+  lead = s[n - 1 - k];
+  if (lead < 0xC0)
+    return n;
+  need = (lead >= 0xF0) ? 3 : (lead >= 0xE0) ? 2 : 1;
+  return (k < need) ? n - 1 - k : n;
+}
+
+static int DbcsCutLen(const unsigned char *s, int n, UINT uCP)
+{
+  CPINFO ci;
+  int i = 0;
+  if (!GetCPInfo(uCP,&ci) || ci.MaxCharSize < 2)
+    return n;
+  while (i < n) {
+    if (IsDBCSLeadByteEx(uCP,s[i])) {
+      if (i + 1 >= n)
+        return i;
+      i += 2;
+    }
+    else
+      i++;
+  }
+  return n;
+}
+
+static int SafeCutLen(const char *s, int n, UINT uForceCP, UINT uLegacyCP)
+{
+  const unsigned char *u = (const unsigned char*)s;
+  int cut;
+
+  if (uForceCP == CP_UTF8)
+    cut = Utf8CutLen(u,n);
+  else if (uForceCP)
+    cut = DbcsCutLen(u,n,uForceCP);
+  else {
+    cut = Utf8CutLen(u,n);
+    if (!Utf8IsValid(s,cut))
+      cut = DbcsCutLen(u,n,uLegacyCP ? uLegacyCP : GetACP());
+  }
+  return cut > 0 ? cut : n;
 }
 
 
@@ -761,6 +834,8 @@ static void ResetSession(void)
   g_bDirty = FALSE;
   g_bHeaderDirty = FALSE;
   g_bReplayAll = FALSE;
+  g_bSeenUtf8 = FALSE;
+  g_bSeenLegacy = FALSE;
 }
 
 /* 接收一行（UTF-8，不含换行）*/
@@ -913,13 +988,23 @@ void RunCmd_Flush(void)
 typedef struct tagStreamCtx {
   HANDLE hRead;
   BOOL   bErr;
+  UINT   uForceCP;      /* 启动时快照，读线程不碰全局 */
+  UINT   uLegacyCP;
   char   buf[RUNCMD_LINE_BUF];
   int    len;
 } StreamCtx;
 
+static RunCmdEmitFn g_pfnTestEmit = NULL;
+
 static void PostLine(BOOL bErr, const char *s, int n)
 {
-  char *copy = (char*)malloc((size_t)n + 1);
+  char *copy;
+
+  if (g_pfnTestEmit) {
+    g_pfnTestEmit(s,n);
+    return;
+  }
+  copy = (char*)malloc((size_t)n + 1);
   if (!copy)
     return;
   if (n > 0)
@@ -939,26 +1024,54 @@ static void EmitLine(StreamCtx *ctx)
   ctx->len = 0;
 }
 
+/* 超长行切段：退到字符边界再切，剩下的半个字符留给下一段 */
+static void EmitChunk(StreamCtx *ctx)
+{
+  int cut = SafeCutLen(ctx->buf,ctx->len,ctx->uForceCP,ctx->uLegacyCP);
+  PostLine(ctx->bErr,ctx->buf,cut);
+  memmove(ctx->buf,ctx->buf + cut,(size_t)(ctx->len - cut));
+  ctx->len -= cut;
+}
+
+static void FeedBytes(StreamCtx *ctx, const char *buf, int n)
+{
+  int i;
+  for (i = 0; i < n; i++) {
+    char c = buf[i];
+    if (c == '\n')
+      EmitLine(ctx);
+    else {
+      if (ctx->len >= RUNCMD_LINE_BUF - 1)
+        EmitChunk(ctx);
+      ctx->buf[ctx->len++] = c;
+    }
+  }
+}
+
+void RunCmd_FeedForTest(const char *pData, int cb, UINT uForceCP, UINT uLegacyCP,
+                        RunCmdEmitFn pfn)
+{
+  StreamCtx *ctx = (StreamCtx*)calloc(1,sizeof(StreamCtx));
+  if (!ctx)
+    return;
+  ctx->uForceCP = uForceCP;
+  ctx->uLegacyCP = uLegacyCP;
+  g_pfnTestEmit = pfn;
+  FeedBytes(ctx,pData,cb);
+  if (ctx->len > 0)
+    EmitLine(ctx);
+  g_pfnTestEmit = NULL;
+  free(ctx);
+}
+
 static DWORD WINAPI ReadThreadProc(LPVOID lpParam)
 {
   StreamCtx *ctx = (StreamCtx*)lpParam;
   char buf[4096];
   DWORD nRead;
 
-  while (ReadFile(ctx->hRead,buf,sizeof(buf),&nRead,NULL) && nRead > 0) {
-    DWORD i;
-    for (i = 0; i < nRead; i++) {
-      char c = buf[i];
-      if (c == '\n')
-        EmitLine(ctx);
-      else if (ctx->len < RUNCMD_LINE_BUF - 1)
-        ctx->buf[ctx->len++] = c;
-      else {
-        EmitLine(ctx);          /* 超长行切段，不静默丢弃 */
-        ctx->buf[ctx->len++] = c;
-      }
-    }
-  }
+  while (ReadFile(ctx->hRead,buf,sizeof(buf),&nRead,NULL) && nRead > 0)
+    FeedBytes(ctx,buf,(int)nRead);
   /* 管道 EOF 时残留的 0 长度尾巴不要当空行投递，否则界面会多一条
      莫名其妙的空错误行（表现为末尾一个空的 run-err span）。 */
   if (ctx->len > 0)
@@ -993,6 +1106,20 @@ void RunCmd_AppendForTest(const char *pszLine, BOOL bErr)
 {
   if (pszLine)
     AcceptLine(pszLine,(int)strlen(pszLine),bErr);
+}
+
+/* 测试钩子：设定本次运行的编码并清掉粘滞状态 */
+void RunCmd_SetEncodingForTest(UINT uForceCP, UINT uLegacyCP)
+{
+  g_uForceCP = uForceCP;
+  g_uLegacyCP = uLegacyCP;
+  g_bSeenUtf8 = FALSE;
+  g_bSeenLegacy = FALSE;
+}
+
+UINT RunCmd_StdinCPForTest(void)
+{
+  return StdinCP();
 }
 
 /* 测试钩子：暴露解码层，方便单测覆盖「GBK 字节恰好是合法 UTF-8」这类坑 */
@@ -1131,16 +1258,185 @@ static BOOL FindUpwards(const WCHAR *wszDir, const WCHAR *wszExt,
   return FALSE;
 }
 
+static WCHAR g_wszIniOverride[MAX_PATH] = L"";
+
+/* runcmd.ini 在 exe 同目录；不存在返回 FALSE */
+static BOOL GetIniPath(WCHAR *wszIni, int cch)
+{
+  if (g_wszIniOverride[0])
+    lstrcpynW(wszIni,g_wszIniOverride,cch);
+  else {
+    GetModuleFileNameW(NULL,wszIni,(DWORD)cch);
+    PathRemoveFileSpecW(wszIni);
+    PathAppendW(wszIni,L"runcmd.ini");
+  }
+  return GetFileAttributesW(wszIni) != INVALID_FILE_ATTRIBUTES;
+}
+
+void RunCmd_SetIniPathForTest(const WCHAR *wszIni)
+{
+  lstrcpynW(g_wszIniOverride,wszIni ? wszIni : L"",MAX_PATH);
+}
+
+/* encoding 取值 → 代码页。0 = auto；无法识别也按 auto。 */
+static UINT ParseEncodingValue(const WCHAR *v)
+{
+  UINT cp;
+
+  if (!v || !*v || !lstrcmpiW(v,L"auto"))
+    return 0;
+  if (!lstrcmpiW(v,L"utf8") || !lstrcmpiW(v,L"utf-8"))
+    return CP_UTF8;
+  if (!lstrcmpiW(v,L"ansi") || !lstrcmpiW(v,L"acp"))
+    return GetACP();
+  if (!lstrcmpiW(v,L"oem"))
+    return GetOEMCP();
+  if (*v < L'0' || *v > L'9')
+    return 0;
+  cp = (UINT)wcstoul(v,NULL,10);
+  return (cp && IsValidCodePage(cp)) ? cp : 0;
+}
+
+/* 命令行首个 token 的文件名（去引号、去路径、去 .exe），小写 */
+static void FirstTokenBase(const WCHAR *wszCmd, WCHAR *wszOut, int cch)
+{
+  WCHAR tok[MAX_PATH];
+  const WCHAR *p = wszCmd, *base;
+  WCHAR *dot;
+  int n = 0, i;
+
+  wszOut[0] = L'\0';
+  if (!p)
+    return;
+  while (*p == L' ' || *p == L'\t')
+    p++;
+  if (*p == L'"') {
+    p++;
+    while (*p && *p != L'"' && n < MAX_PATH - 1)
+      tok[n++] = *p++;
+  }
+  else {
+    while (*p && *p != L' ' && *p != L'\t' && n < MAX_PATH - 1)
+      tok[n++] = *p++;
+  }
+  tok[n] = L'\0';
+  base = PathFindFileNameW(tok);
+  lstrcpynW(wszOut,base,cch);
+  dot = (WCHAR*)PathFindExtensionW(wszOut);
+  if (dot && !lstrcmpiW(dot,L".exe"))
+    *dot = L'\0';
+  for (i = 0; wszOut[i]; i++)
+    if (wszOut[i] >= L'A' && wszOut[i] <= L'Z')
+      wszOut[i] = (WCHAR)(wszOut[i] - L'A' + L'a');
+}
+
+static void LowerExt(const WCHAR *wszFile, WCHAR *wszExt, int cch)
+{
+  const WCHAR *pDot = wszFile ? PathFindExtensionW(wszFile) : NULL;
+  int i;
+  lstrcpynW(wszExt,(pDot && *pDot) ? pDot + 1 : L"",cch);
+  for (i = 0; wszExt[i]; i++)
+    if (wszExt[i] >= L'A' && wszExt[i] <= L'Z')
+      wszExt[i] = (WCHAR)(wszExt[i] - L'A' + L'a');
+}
+
+/* 决定本次运行的编码。
+   runcmd.ini [options]：encoding.<ext> 优先于 encoding；pythonutf8=0 关掉注入。
+   Python 子进程在父进程没设 PYTHONIOENCODING、且编码为 auto/utf8 时
+   注入 PYTHONIOENCODING=utf-8，此时输出和 stdin 都按 UTF-8。 */
+static void ResolveEncoding(const WCHAR *wszFile, const WCHAR *wszCmd,
+                            UINT *puForce, UINT *puLegacy, BOOL *pbPyEnv)
+{
+  WCHAR wszIni[MAX_PATH], wszExt[64], wszKey[80], wszVal[64], wszExe[MAX_PATH];
+  BOOL bIni, bPython, bCmd;
+  UINT uForce = 0;
+
+  LowerExt(wszFile,wszExt,COUNTOF(wszExt));
+  FirstTokenBase(wszCmd,wszExe,COUNTOF(wszExe));
+
+  bPython = !lstrcmpW(wszExt,L"py") || !lstrcmpW(wszExt,L"pyw") ||
+            !wcsncmp(wszExe,L"python",6) || !lstrcmpW(wszExe,L"py") ||
+            !lstrcmpW(wszExe,L"pyw");
+  bCmd = !lstrcmpW(wszExt,L"bat") || !lstrcmpW(wszExt,L"cmd") ||
+         !lstrcmpW(wszExe,L"cmd");
+
+  bIni = GetIniPath(wszIni,COUNTOF(wszIni));
+  if (bIni) {
+    wszVal[0] = L'\0';
+    if (wszExt[0]) {
+      wsprintfW(wszKey,L"encoding.%s",wszExt);
+      GetPrivateProfileStringW(L"options",wszKey,L"",wszVal,COUNTOF(wszVal),wszIni);
+    }
+    if (!wszVal[0])
+      GetPrivateProfileStringW(L"options",L"encoding",L"",wszVal,COUNTOF(wszVal),wszIni);
+    uForce = ParseEncodingValue(wszVal);
+  }
+
+  *pbPyEnv = FALSE;
+  if (bPython && (uForce == 0 || uForce == CP_UTF8) &&
+      GetEnvironmentVariableW(L"PYTHONIOENCODING",NULL,0) == 0 &&
+      !(bIni && GetPrivateProfileIntW(L"options",L"pythonutf8",1,wszIni) == 0)) {
+    *pbPyEnv = TRUE;
+    uForce = CP_UTF8;
+  }
+
+  *puForce = uForce;
+  *puLegacy = bCmd ? GetOEMCP() : GetACP();
+}
+
+void RunCmd_ResolveEncodingForTest(const WCHAR *wszFile, const WCHAR *wszCmd,
+                                   UINT *puForce, UINT *puLegacy, BOOL *pbPyEnv)
+{
+  ResolveEncoding(wszFile,wszCmd,puForce,puLegacy,pbPyEnv);
+}
+
+/* 以 src（双 NUL 结尾的环境块）为底，追加 name=value。
+   name 已存在（不区分大小写）就原样复制。返回 malloc 的块，*pcch 含两个结尾 NUL。 */
+static WCHAR* BuildEnvBlock(const WCHAR *src, const WCHAR *name, const WCHAR *value,
+                            int *pcch)
+{
+  const WCHAR *p;
+  WCHAR *blk;
+  int cchSrc = 0, cchName = lstrlenW(name), cchAdd, n;
+  BOOL bHave = FALSE;
+
+  if (src) {
+    for (p = src; *p; p += lstrlenW(p) + 1) {
+      if (!_wcsnicmp(p,name,(size_t)cchName) && p[cchName] == L'=')
+        bHave = TRUE;
+    }
+    cchSrc = (int)(p - src);
+  }
+  cchAdd = bHave ? 0 : cchName + 1 + lstrlenW(value) + 1;
+  n = cchSrc + cchAdd + 1;
+  blk = (WCHAR*)malloc(((size_t)n + 1) * sizeof(WCHAR));
+  if (!blk)
+    return NULL;
+  if (cchSrc)
+    memcpy(blk,src,(size_t)cchSrc * sizeof(WCHAR));
+  if (cchAdd)
+    wsprintfW(blk + cchSrc,L"%s=%s",name,value);
+  /* 每个变量自带 NUL，再补一个块结尾 NUL；多分配的一位兜底 */
+  blk[cchSrc + cchAdd] = L'\0';
+  blk[n] = L'\0';
+  if (pcch)
+    *pcch = n;
+  return blk;
+}
+
+WCHAR* RunCmd_BuildEnvBlockForTest(const WCHAR *src, const WCHAR *name,
+                                   const WCHAR *value, int *pcch)
+{
+  return BuildEnvBlock(src,name,value,pcch);
+}
+
 /* runcmd.ini（exe 同目录）里的 [runcmd] 映射 */
 static BOOL IniLookup(const WCHAR *wszExt, WCHAR *wszOut, int cchOut)
 {
   WCHAR wszIni[MAX_PATH], wszKey[64], wszVal[MAX_PATH * 2];
   int i;
 
-  GetModuleFileNameW(NULL,wszIni,COUNTOF(wszIni));
-  PathRemoveFileSpecW(wszIni);
-  PathAppendW(wszIni,L"runcmd.ini");
-  if (GetFileAttributesW(wszIni) == INVALID_FILE_ATTRIBUTES)
+  if (!GetIniPath(wszIni,COUNTOF(wszIni)))
     return FALSE;
 
   for (i = 0; wszExt[i] && i < COUNTOF(wszKey) - 1; i++)
@@ -1402,12 +1698,22 @@ static BOOL StartProcess(const WCHAR *wszCmd)
   HANDLE hOutWr = NULL, hErrWr = NULL, hInRd = NULL;
   StreamCtx *ctxOut = NULL, *ctxErr = NULL;
   WCHAR wszCmdLine[MAX_PATH * 4];
-  BOOL ok = FALSE;
+  WCHAR *pEnv = NULL;
+  BOOL ok = FALSE, bPyEnv = FALSE;
   int cbUtf8;
 
   g_hwndStatus = g_hwndMain ? GetDlgItem(g_hwndMain,IDC_STATUSBAR) : NULL;
 
   ResetSession();
+  ResolveEncoding(g_wszFile,wszCmd,&g_uForceCP,&g_uLegacyCP,&bPyEnv);
+  if (bPyEnv) {
+    WCHAR *pCur = GetEnvironmentStringsW();
+    pEnv = BuildEnvBlock(pCur,L"PYTHONIOENCODING",L"utf-8",NULL);
+    if (pCur)
+      FreeEnvironmentStringsW(pCur);
+    if (!pEnv)
+      g_uForceCP = 0;   /* 注不进去就退回自动判定 */
+  }
   g_bCancel = FALSE;
   g_bOutputMode = TRUE;
   g_bRunningShown = FALSE;
@@ -1479,8 +1785,9 @@ static BOOL StartProcess(const WCHAR *wszCmd)
 
   memset(&pi,0,sizeof(pi));
   lstrcpynW(wszCmdLine,wszCmd,COUNTOF(wszCmdLine));
-  if (!CreateProcessW(NULL,wszCmdLine,NULL,NULL,TRUE,CREATE_NO_WINDOW,
-                      NULL,NULL,&si,&pi))
+  if (!CreateProcessW(NULL,wszCmdLine,NULL,NULL,TRUE,
+                      CREATE_NO_WINDOW | (pEnv ? CREATE_UNICODE_ENVIRONMENT : 0),
+                      pEnv,NULL,&si,&pi))
     goto fail;
 
   /* 父进程必须关掉写端，否则读端永远等不到 EOF，界面会一直「运行中」*/
@@ -1495,6 +1802,8 @@ static BOOL StartProcess(const WCHAR *wszCmd)
   ctxOut->bErr  = FALSE;
   ctxErr->hRead = g_hErrRd;
   ctxErr->bErr  = TRUE;
+  ctxOut->uForceCP  = ctxErr->uForceCP  = g_uForceCP;
+  ctxOut->uLegacyCP = ctxErr->uLegacyCP = g_uLegacyCP;
 
   {
     HANDLE hT;
@@ -1519,6 +1828,8 @@ static BOOL StartProcess(const WCHAR *wszCmd)
     SetTimer(g_hwndMain,ID_RUNCMDINTIMER,1200,NULL);
 
 fail:
+  if (pEnv)
+    free(pEnv);
   if (!ok) {
     if (hOutWr) CloseHandle(hOutWr);
     if (hErrWr) CloseHandle(hErrWr);
@@ -1687,9 +1998,7 @@ static void SendConsoleKeys(const WCHAR *wszText)
   (void)ok;
 }
 
-/* 把用户敲的一行写进子进程的 stdin。
-   编码跟输出编码步调一致：默认 ACP（cmd 读的就是 ANSI 代码页），
-   runcmd.ini 里指定 utf8 就用 UTF-8（node / python 这类子进程需要）。*/
+/* 把用户敲的一行写进子进程的 stdin，代码页与本次运行的输出解码一致（见 StdinCP）。*/
 BOOL RunCmd_SendInput(const WCHAR *wszText)
 {
   UINT cp;
@@ -1701,7 +2010,7 @@ BOOL RunCmd_SendInput(const WCHAR *wszText)
   if (!wszText || !g_hInWr)
     return FALSE;
 
-  cp = (g_iLogEnc == 1) ? CP_UTF8 : CP_ACP;
+  cp = StdinCP();
   cb = WideCharToMultiByte(cp,0,wszText,-1,NULL,0,NULL,NULL);
   if (cb <= 0)
     return FALSE;

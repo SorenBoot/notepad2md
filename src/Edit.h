@@ -69,11 +69,14 @@ typedef struct _editfindreplace
 HWND  EditCreate(HWND);
 void  EditSetNewText(HWND,char*,DWORD);
 BOOL  EditConvertText(HWND,UINT,UINT,BOOL);
+extern BOOL bSmartEncodingDetect;
+extern int  iEncDetectConfidence;
+int   Encoding_FindUtf32(BOOL,BOOL);
 BOOL  EditSetNewEncoding(HWND,int,int,BOOL,BOOL);
 char* EditGetClipboardText(HWND);
 BOOL  EditCopyAppend(HWND);
-int   EditDetectEOLMode(HWND,char*,DWORD);
-BOOL  EditLoadFile(HWND,LPCWSTR,BOOL,int*,int*,BOOL*,BOOL*);
+int   EditDetectEOLMode(HWND,char*,SIZE_T);
+BOOL  EditLoadFile(HWND,LPCWSTR,BOOL,int*,int*,BOOL*,BOOL*,BOOL*,BOOL*);
 BOOL  EditSaveFile(HWND,LPCWSTR,int,BOOL*,BOOL);
 
 void  EditInvertCase(HWND);
@@ -111,6 +114,8 @@ void  EditJumpTo(HWND,int,int);
 void  EditSelectEx(HWND,int,int);
 void  EditFixPositions(HWND);
 void  EditEnsureSelectionVisible(HWND);
+void  EditEnsureStyledView(HWND);
+void  EditColouriseDocument(HWND);
 void  EditHiliteSameWord(HWND);   /* 双击选词后高亮全文档同词（不限格式） */
 void  EditGetExcerpt(HWND,LPWSTR,DWORD);
 
@@ -120,6 +125,9 @@ BOOL  EditFindPrev(HWND,LPCEDITFINDREPLACE,BOOL);
 BOOL  EditReplace(HWND,LPCEDITFINDREPLACE);
 BOOL  EditReplaceAll(HWND,LPCEDITFINDREPLACE,BOOL);
 BOOL  EditReplaceAllInSelection(HWND,LPCEDITFINDREPLACE,BOOL);
+int   EditCountMatches(HWND,LPCEDITFINDREPLACE,BOOL);
+int   EditCountMatchesEx(HWND,LPCEDITFINDREPLACE,BOOL,int*);
+void  EditClearFindMarks(HWND);
 BOOL  EditLinenumDlg(HWND);
 BOOL  EditModifyLinesDlg(HWND,LPWSTR,LPWSTR);
 BOOL  EditEncloseSelectionDlg(HWND,LPWSTR,LPWSTR);
@@ -137,7 +145,10 @@ void  EditPrintInit();
 #define NCP_UNICODE_REVERSE   16
 #define NCP_UNICODE_BOM       32
 #define NCP_8BIT              64
-#define NCP_INTERNAL          (NCP_DEFAULT|NCP_UTF8|NCP_UTF8_SIGN|NCP_UNICODE|NCP_UNICODE_REVERSE|NCP_UNICODE_BOM)
+#define NCP_UTF32            256
+#define NCP_UTF32_BE         512
+#define NCP_UTF32_BOM       1024
+#define NCP_INTERNAL          (NCP_DEFAULT|NCP_UTF8|NCP_UTF8_SIGN|NCP_UNICODE|NCP_UNICODE_REVERSE|NCP_UNICODE_BOM|NCP_UTF32)
 #define NCP_RECODE           128
 #define CPI_NONE              -1
 #define CPI_DEFAULT            0
@@ -168,6 +179,13 @@ int  Encoding_MatchW(LPCWSTR);
 int  Encoding_MatchA(char*);
 BOOL Encoding_IsValid(int);
 void Encoding_AddToListView(HWND,int,int,BOOL);
+void Encoding_FillListView(HWND,int,int,BOOL,LPCWSTR);
+#define ENC_RECENT_MAX 5
+extern int iRecentEncodings[ENC_RECENT_MAX];
+void Encoding_AddRecent(int);
+void Encoding_LoadRecent(LPCWSTR);
+void Encoding_SaveRecent(LPWSTR,int);
+void Encoding_ListLostChars(HWND,UINT,LPWSTR,int);
 BOOL Encoding_GetFromListView(HWND,int *);
 void Encoding_AddToComboboxEx(HWND,int,BOOL);
 BOOL Encoding_GetFromComboboxEx(HWND,int *);
@@ -206,7 +224,7 @@ typedef struct _filevars {
 
 } FILEVARS, *LPFILEVARS;
 
-BOOL FileVars_Init(char*,DWORD,LPFILEVARS);
+BOOL FileVars_Init(char*,SIZE_T,LPFILEVARS);
 BOOL FileVars_Apply(HWND,LPFILEVARS);
 BOOL FileVars_ParseInt(char*,char*,int*);
 BOOL FileVars_ParseStr(char*,char*,char*,int);

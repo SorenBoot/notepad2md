@@ -80,6 +80,19 @@ void RunCmd_ExpandVarsForTest(const WCHAR *wszFile, const WCHAR *wszIn,
 BOOL RunCmd_BuildCommandForTest(const WCHAR *wszFile,
                                 WCHAR *wszOut, int cchOut);
 
+/* 编码相关测试钩子。uForceCP=0 为自动；uLegacyCP=0 为 ACP */
+void RunCmd_SetEncodingForTest(UINT uForceCP, UINT uLegacyCP);
+UINT RunCmd_StdinCPForTest(void);
+void RunCmd_SetIniPathForTest(const WCHAR *wszIni);
+void RunCmd_ResolveEncodingForTest(const WCHAR *wszFile, const WCHAR *wszCmd,
+                                   UINT *puForce, UINT *puLegacy, BOOL *pbPyEnv);
+/* 返回 malloc 的双 NUL 结尾环境块，调用方 free */
+WCHAR* RunCmd_BuildEnvBlockForTest(const WCHAR *src, const WCHAR *name,
+                                   const WCHAR *value, int *pcch);
+typedef void (*RunCmdEmitFn)(const char *s, int n);
+void RunCmd_FeedForTest(const char *pData, int cb, UINT uForceCP, UINT uLegacyCP,
+                        RunCmdEmitFn pfn);
+
 #ifdef __cplusplus
 }
 #endif

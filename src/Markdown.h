@@ -7,6 +7,8 @@
 #ifndef MD_PREVIEW_MARKDOWN_H
 #define MD_PREVIEW_MARKDOWN_H
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -52,8 +54,20 @@ char* Markdown_RenderFragmentEx(const char *mdtext,
                                 const char *copyLabelUtf8,
                                 const char *copiedLabelUtf8);
 
+/* 显式长度版本：mdtext 不必 NUL 结尾，内嵌的 NUL 按 U+FFFD 渲染 */
+char* Markdown_RenderExN(const char *mdtext, size_t cb,
+                         const char *copyLabelUtf8,
+                         const char *copiedLabelUtf8);
+
+char* Markdown_RenderFragmentExN(const char *mdtext, size_t cb,
+                                 const char *copyLabelUtf8,
+                                 const char *copiedLabelUtf8);
+
 /* 释放 Markdown_Render() / Markdown_RenderFragment() 返回的字符串 */
 void Markdown_FreeHtml(char *html);
+
+/* 非 0 时整页渲染（Markdown_RenderEx*）追加深色配色；片段渲染不受影响 */
+extern int g_bMarkdownDark;
 
 #ifdef __cplusplus
 }

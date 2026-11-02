@@ -1981,6 +1981,30 @@ BOOL SelectDefEncodingDlg(HWND hwnd,int *pidREncoding)
 //  SelectEncodingDlgProc()
 //
 //
+// Up/Down/PgUp/PgDn in the filter box move the list selection.
+static LRESULT CALLBACK EncFilterSubclassProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam,
+                                              UINT_PTR uId,DWORD_PTR dwRef)
+{
+  if (umsg == WM_KEYDOWN &&
+      (wParam == VK_UP || wParam == VK_DOWN || wParam == VK_PRIOR || wParam == VK_NEXT)) {
+    HWND hwndLV = (HWND)dwRef;
+    int i = ListView_GetNextItem(hwndLV,-1,LVNI_ALL|LVNI_SELECTED);
+    int n = ListView_GetItemCount(hwndLV);
+    int step = (wParam == VK_PRIOR || wParam == VK_NEXT) ? 10 : 1;
+    if (n > 0) {
+      i += (wParam == VK_UP || wParam == VK_PRIOR) ? -step : step;
+      if (i < 0) i = 0;
+      if (i >= n) i = n - 1;
+      ListView_SetItemState(hwndLV,i,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
+      ListView_EnsureVisible(hwndLV,i,FALSE);
+    }
+    return 0;
+  }
+  if (umsg == WM_NCDESTROY)
+    RemoveWindowSubclass(hwnd,EncFilterSubclassProc,uId);
+  return DefSubclassProc(hwnd,umsg,wParam,lParam);
+}
+
 INT_PTR CALLBACK SelectEncodingDlgProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
 {
 
@@ -2012,9 +2036,12 @@ INT_PTR CALLBACK SelectEncodingDlgProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM 
         ListView_SetExtendedListViewStyle(hwndLV,/*LVS_EX_FULLROWSELECT|*/LVS_EX_DOUBLEBUFFER|LVS_EX_LABELTIP);
         ListView_InsertColumn(hwndLV,0,&lvc);
 
-        Encoding_AddToListView(hwndLV,pdd->idEncoding,pdd->idGuessed,pdd->bRecodeOnly);
+        Encoding_FillListView(hwndLV,pdd->idEncoding,pdd->idGuessed,pdd->bRecodeOnly,NULL);
 
         ListView_SetColumnWidth(hwndLV,0,LVSCW_AUTOSIZE_USEHEADER);
+
+        SendDlgItemMessage(hwnd,IDC_ENCODINGFILTER,EM_LIMITTEXT,40,0);
+        SetWindowSubclass(GetDlgItem(hwnd,IDC_ENCODINGFILTER),EncFilterSubclassProc,0,(DWORD_PTR)hwndLV);
 
         CenterDlgInParent(hwnd);
       }
@@ -2039,6 +2066,7 @@ INT_PTR CALLBACK SelectEncodingDlgProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM 
         hdwp = DeferCtlPos(hdwp,hwnd,IDOK,dx,dy,SWP_NOSIZE);
         hdwp = DeferCtlPos(hdwp,hwnd,IDCANCEL,dx,dy,SWP_NOSIZE);
         hdwp = DeferCtlPos(hdwp,hwnd,IDC_ENCODINGLIST,dx,dy,SWP_NOMOVE);
+        hdwp = DeferCtlPos(hdwp,hwnd,IDC_ENCODINGFILTER,dx,0,SWP_NOMOVE);
         EndDeferWindowPos(hdwp);
         ListView_SetColumnWidth(GetDlgItem(hwnd,IDC_ENCODINGLIST),0,LVSCW_AUTOSIZE_USEHEADER);
       }
@@ -2076,9 +2104,23 @@ INT_PTR CALLBACK SelectEncodingDlgProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM 
       switch(LOWORD(wParam))
       {
 
+        case IDC_ENCODINGFILTER:
+          if (HIWORD(wParam) == EN_CHANGE) {
+            WCHAR wch[48];
+            GetDlgItemText(hwnd,IDC_ENCODINGFILTER,wch,COUNTOF(wch));
+            StrTrim(wch,L" ");
+            Encoding_FillListView(hwndLV,pdd->idEncoding,pdd->idGuessed,pdd->bRecodeOnly,wch);
+            ListView_SetColumnWidth(hwndLV,0,LVSCW_AUTOSIZE_USEHEADER);
+            EnableWindow(GetDlgItem(hwnd,IDOK),
+              ListView_GetNextItem(hwndLV,-1,LVNI_ALL|LVNI_SELECTED) != -1);
+          }
+          break;
+
         case IDOK:
-          if (Encoding_GetFromListView(hwndLV,&pdd->idEncoding))
+          if (Encoding_GetFromListView(hwndLV,&pdd->idEncoding)) {
+            Encoding_AddRecent(pdd->idEncoding);
             EndDialog(hwnd,IDOK);
+          }
           else
             PostMessage(hwnd,WM_NEXTDLGCTL,(WPARAM)(GetDlgItem(hwnd,IDC_ENCODINGLIST)),1);
           break;
@@ -2159,6 +2201,13 @@ BOOL RecodeDlg(HWND hwnd,LPCWSTR lpszFile,int *pidREncoding)
   // Guess the source encoding from the file contents and preselect it in the
   // list (marked with "(guessed)"), so the user can just press OK to accept.
   dd.idGuessed = (lpszFile && lstrlen(lpszFile)) ? DetectEncodingFromFile(lpszFile) : -1;
+  // BOM variants are not in the recode list; use the matching listed entry.
+  if (dd.idGuessed == CPI_UTF8SIGN)
+    dd.idGuessed = CPI_UTF8;
+  else if (dd.idGuessed == CPI_UNICODEBOM)
+    dd.idGuessed = CPI_UNICODE;
+  else if (dd.idGuessed == CPI_UNICODEBEBOM)
+    dd.idGuessed = CPI_UNICODEBE;
   if (dd.idGuessed != -1)
     dd.idEncoding = dd.idGuessed;
 

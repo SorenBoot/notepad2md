@@ -248,6 +248,20 @@ def prepare(workdir):
         '    time.sleep(0.2)\n'
     )
 
+    # 非 CJK 的 UTF-8（936 系统下以前会被当 GBK 解成乱码）
+    files["enc.py"] = (
+        'print("caf\\u00e9 \\u4e2d\\u6587 \\u043f\\u0440\\u0438\\u0432\\u0435\\u0442")\n'
+        'print("na\\u00efve \\u00a9 \\u043f\\u0440\\u0438\\u0432\\u0435\\u0442")\n'
+    )
+
+    # stdin 非 ASCII 回显：stdin 编码要和 Python 子进程一致（UTF-8）
+    files["echo.py"] = (
+        'import sys\n'
+        's = sys.stdin.readline().rstrip("\\r\\n")\n'
+        'print("echo=[%s]" % s)\n'
+        'print("cps=" + ",".join("%x" % ord(c) for c in s))\n'
+    )
+
     for name, text in files.items():
         path = os.path.join(workdir, name)
         with open(path, "w", encoding="utf-8", newline="") as f:
@@ -270,6 +284,47 @@ def prepare(workdir):
     return files, projdir
 
 
+def pick_workdir():
+    """挑一个祖先目录里没有 .csproj / .sln 的临时工作目录。
+
+    为什么：程序「运行当前文件」时会从文件所在目录向上找 .csproj / .sln（项目探测），
+    所以 %TEMP% 根目录只要残留一个项目文件，
+    「无映射扩展名」那个用例就会真的去跑 `dotnet run --project <TEMP>`，误报失败。
+    返回 (workdir, clean)；clean 为 False 时表示所有候选位置的祖先都被污染。
+    """
+    import shutil
+    cands = [tempfile.gettempdir(),
+             os.environ.get("LOCALAPPDATA"),
+             os.environ.get("USERPROFILE")]
+    for base in cands:
+        if not base or not os.path.isdir(base):
+            continue
+        try:
+            d = tempfile.mkdtemp(prefix="n2md_run_", dir=base)
+        except OSError:
+            continue
+        if not has_project_above(d):
+            return d, True
+        shutil.rmtree(d, ignore_errors=True)
+    return tempfile.mkdtemp(prefix="n2md_run_"), False
+
+
+def has_project_above(path):
+    """从 path 往上逐级目录看有没有 .csproj / .sln。"""
+    d = os.path.abspath(path)
+    while True:
+        try:
+            for n in os.listdir(d):
+                if n.lower().endswith((".csproj", ".sln")):
+                    return True
+        except OSError:
+            pass
+        parent = os.path.dirname(d)
+        if parent == d:
+            return False
+        d = parent
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exe", default=os.path.join(
@@ -282,7 +337,7 @@ def main():
         print("exe 不存在: " + exe)
         return 2
 
-    workdir = tempfile.mkdtemp(prefix="n2md_run_")
+    workdir, clean_above = pick_workdir()
     files, projdir = prepare(workdir)
     r = Runner(exe, workdir)
 
@@ -352,13 +407,16 @@ def main():
 
     # ---- 6. 无映射不崩 ----
     if want("nomap"):
-        st, dn, err = r.run_once(os.path.join(workdir, "noexec.zzz"), wait_done=False, timeout=8)
-        proc_alive = False
-        # 没有 started 是预期；关键是 exe 还活着（没崩）
-        st2 = r.run_once(os.path.join(workdir, "hello.py"))
-        record("6. 无映射扩展名不崩，后续仍可运行",
-               st is None and bool(st2[1]) and st2[1].get("exit") == "0",
-               "st=" + str(st) + " next=" + str(st2[1]))
+        if not clean_above:
+            # 祖先目录里有项目文件时，程序会（按设计）跑 dotnet run，用例前提不成立
+            print("  SKIP  6. 无映射扩展名不崩（祖先目录存在 .csproj/.sln，无法验证）")
+        else:
+            st, dn, err = r.run_once(os.path.join(workdir, "noexec.zzz"), wait_done=False, timeout=8)
+            # 没有 started 是预期；关键是 exe 还活着（没崩）
+            st2 = r.run_once(os.path.join(workdir, "hello.py"))
+            record("6. 无映射扩展名不崩，后续仍可运行",
+                   st is None and bool(st2[1]) and st2[1].get("exit") == "0",
+                   "st=" + str(st) + " next=" + str(st2[1]))
 
     # ---- 7. 万行输出截断 5000 ----
     if want("trunc"):
@@ -444,6 +502,34 @@ def main():
         record("13. 结束输入后读到 EOF 正常退出",
                bool(dn) and dn.get("exit") == "0" and "eof len 0" in r.last_html,
                "html=%r done=%s" % (r.last_html[:200], dn))
+
+    # 14/15 依赖 notepad2md 自动注入 PYTHONIOENCODING=utf-8；
+    # 父进程设了它就不会注入，这里临时去掉，结束后还原。
+    saved_pyenc = os.environ.pop("PYTHONIOENCODING", None)
+    try:
+        # ---- 14. Python 输出非 CJK 的 UTF-8 不乱码 ----
+        if want("enc"):
+            st, dn, err = r.run_once(os.path.join(workdir, "enc.py"))
+            want_txt = "caf\u00e9 \u4e2d\u6587 \u043f\u0440\u0438\u0432\u0435\u0442"
+            record("14. cafe(acute) 中文 cyrillic 原样显示",
+                   bool(dn) and dn.get("exit") == "0" and want_txt in r.last_html,
+                   "html=%a" % r.last_html[:300])
+            record("14b. 不含中文的 UTF-8 行（naive/(c)/cyrillic）不乱码",
+                   "na\u00efve \u00a9 \u043f\u0440\u0438\u0432\u0435\u0442" in r.last_html,
+                   "html=%a" % r.last_html[:300])
+
+        # ---- 15. Python stdin 非 ASCII 回显 ----
+        if want("stdinutf8"):
+            text = "caf\u00e9 \u4e2d\u6587 \u043f\u0440\u0438\u0432\u0435\u0442"
+            st, dn, err = r.run_once(os.path.join(workdir, "echo.py"),
+                                     stdin_text=text, timeout=60)
+            record("15. Python stdin 非 ASCII 回显正确",
+                   bool(dn) and dn.get("exit") == "0" and
+                   ("echo=[%s]" % text) in r.last_html,
+                   "html=%a" % r.last_html[:400])
+    finally:
+        if saved_pyenc is not None:
+            os.environ["PYTHONIOENCODING"] = saved_pyenc
 
     print()
     passed = sum(1 for _, ok, _ in RESULTS if ok)

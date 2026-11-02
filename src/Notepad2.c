@@ -38,9 +38,13 @@
 #include "Markdown.h"
 #include "Preview.h"
 #include "Outline.h"
+#include "LoadGuard.h"
 #include "FormatCmd.h"
 #include "RunCmd.h"
 #include "Update.h"
+#include "TextCmd.h"
+#include "StatusInfo.h"
+#include "MdCmd.h"
 
 
 
@@ -58,8 +62,8 @@ HWND      hwndMain;
 HWND      hwndNextCBChain = NULL;
 HWND      hDlgFindReplace = NULL;
 
-#define NUMTOOLBITMAPS  25
-#define NUMINITIALTOOLS 26
+#define NUMTOOLBITMAPS  26
+#define NUMINITIALTOOLS 27
 
 TBBUTTON  tbbMainWnd[] = { {0,IDT_FILE_NEW,TBSTATE_ENABLED,TBSTYLE_BUTTON,0,0},
                            {1,IDT_FILE_OPEN,TBSTATE_ENABLED,TBSTYLE_BUTTON,0,0},
@@ -87,6 +91,7 @@ TBBUTTON  tbbMainWnd[] = { {0,IDT_FILE_NEW,TBSTATE_ENABLED,TBSTYLE_BUTTON,0,0},
                            {0,0,0,TBSTYLE_SEP,0,0},
                            {16,IDT_FILE_EXIT,TBSTATE_ENABLED,TBSTYLE_BUTTON,0,0},
                            {23,IDT_VIEW_MDPREVIEW,TBSTATE_ENABLED,TBSTYLE_BUTTON,0,0},
+                           {25,IDT_VIEW_ALWAYSONTOP,TBSTATE_ENABLED,TBSTYLE_CHECK,0,0},
                            {17,IDT_FILE_SAVEAS,TBSTATE_ENABLED,TBSTYLE_BUTTON,0,0},
                            {18,IDT_FILE_SAVECOPY,TBSTATE_ENABLED,TBSTYLE_BUTTON,0,0},
                            {19,IDT_EDIT_CLEAR,TBSTATE_ENABLED,TBSTYLE_BUTTON,0,0},
@@ -117,7 +122,12 @@ int       iWordWrapIndent;
 int       iWordWrapSymbols;
 BOOL      bShowWordWrapSymbols;
 BOOL      bMatchBraces;
+BOOL      bPlainTextMode = FALSE;   /* > 1 GiB document: no lexer/preview/outline */
+int       iLargeFileColouriseMB = 5;   /* MB; >= this uses visible-window styling */
 BOOL      bHiliteWord;      /* 双击选词后高亮全文档同词 */
+BOOL      bShowInvisible;   /* 用红框标出零宽 / 双向控制等不可见字符 */
+BOOL      bShowWordCount;   /* 状态栏显示字数 / 选区数字统计 */
+static size_t nEolCrlf, nEolLf, nEolCr;   /* 最近一次统计的各类换行符个数 */
 BOOL      bAutoIndent;
 BOOL      bAutoCloseTags;
 BOOL      bShowIndentGuides;
@@ -971,6 +981,14 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
         RunCmd_OnDomTimer(hwnd);
       else if (wParam == ID_RUNCMDINTIMER)
         RunCmd_OnInputTimer(hwnd);
+      else if (wParam == ID_STATSTIMER) {
+        KillTimer(hwnd,ID_STATSTIMER);
+        UpdateStatusCounts(TRUE);
+      }
+      else if (wParam == ID_EOLCLICKTIMER) {
+        KillTimer(hwnd,ID_EOLCLICKTIMER);
+        StatusEolClick();
+      }
       break;
 
 
@@ -1714,7 +1732,8 @@ void CreateBars(HWND hwnd,HINSTANCE hInstance)
   else {
     /* 从旧版 ini 恢复的布局里没有新增按钮 —— 补上，
        否则升级后按钮会凭空消失。 */
-    static const int iMustHave[] = { IDT_VIEW_MDPREVIEW, IDT_FILE_RUNCURRENT };
+    static const int iMustHave[] = { IDT_VIEW_MDPREVIEW, IDT_FILE_RUNCURRENT,
+                                     IDT_VIEW_ALWAYSONTOP };
     int iNeed;
     for (iNeed = 0; iNeed < COUNTOF(iMustHave); iNeed++) {
       if ((int)SendMessage(hwndToolbar,TB_COMMANDTOINDEX,iMustHave[iNeed],0) < 0) {
@@ -2114,6 +2133,8 @@ static char *Utf8FromWideStr(const WCHAR *wch)
 
 void PreviewUpdate( void )
 {
+  if (bPlainTextMode)
+    return;
   int iLen;
   int iCodePage;
   char *pchText;
@@ -2121,6 +2142,7 @@ void PreviewUpdate( void )
   char *pchHtml;
   char *pszCopy = NULL;
   char *pszCopied = NULL;
+  int cbMd = 0;
   WCHAR wchCopy[64], wchCopied[64];
 
   KillTimer(hwndMain,ID_PREVIEWTIMER);
@@ -2141,12 +2163,18 @@ void PreviewUpdate( void )
   iLen = (int)SendMessage(hwndEdit,SCI_GETLENGTH,0,0);
 
   pchText = LocalAlloc(LPTR,(iLen + 1) * sizeof(char));
-  if (!pchText)
+  if (!pchText) {
+    if (pszCopy)
+      LocalFree(pszCopy);
+    if (pszCopied)
+      LocalFree(pszCopied);
     return;
+  }
 
   if (iLen > 0)
     SendMessage(hwndEdit,SCI_GETTEXT,(WPARAM)(iLen + 1),(LPARAM)pchText);
   pchText[iLen] = '\0';
+  cbMd = iLen;
 
   iCodePage = (int)SendMessage(hwndEdit,SCI_GETCODEPAGE,0,0);
 
@@ -2169,6 +2197,7 @@ void PreviewUpdate( void )
           {
             WideCharToMultiByte(CP_UTF8,0,pwch,cchW,pchUtf8,cbUtf8,NULL,NULL);
             pchUtf8[cbUtf8] = '\0';
+            cbMd = cbUtf8;
           }
         }
         LocalFree(pwch);
@@ -2182,7 +2211,7 @@ void PreviewUpdate( void )
   if (!bPreviewDocLoaded)
   {
     /* 首次（或面板刚重建）：整页加载，把 CSS 外壳一并带进去 */
-    pchHtml = Markdown_RenderEx(pchUtf8 ? pchUtf8 : pchText,pszCopy,pszCopied);
+    pchHtml = Markdown_RenderExN(pchUtf8 ? pchUtf8 : pchText,cbMd,pszCopy,pszCopied);
     if (pchHtml) {
       if (Preview_SetHtml(hwndPreview,pchHtml))
         bPreviewDocLoaded = TRUE;
@@ -2194,7 +2223,7 @@ void PreviewUpdate( void )
   {
     /* 增量刷新：只把 body 片段写进内容容器的 innerHTML，不重载文档。
        之前每次按键都整页重载，造成明显的白屏闪烁。 */
-    pchHtml = Markdown_RenderFragmentEx(pchUtf8 ? pchUtf8 : pchText,pszCopy,pszCopied);
+    pchHtml = Markdown_RenderFragmentExN(pchUtf8 ? pchUtf8 : pchText,cbMd,pszCopy,pszCopied);
     if (pchHtml) {
       if (!Preview_SetContent(hwndPreview,pchHtml))
         bPreviewDocLoaded = FALSE;   /* 外壳丢了，下次做整页重载 */
@@ -2220,6 +2249,8 @@ void PreviewUpdate( void )
 */
 void OutlineUpdate( void )
 {
+  if (bPlainTextMode)
+    return;
   int iLen;
   int iCodePage;
   char *pchText;
@@ -2239,6 +2270,14 @@ void OutlineUpdate( void )
     SendMessage(hwndEdit,SCI_GETTEXT,(WPARAM)(iLen + 1),(LPARAM)pchText);
   else
     pchText[0] = '\0';
+
+  /* 内嵌 NUL 换成空格，否则其后的标题会被截掉（长度不变，行号不受影响） */
+  {
+    int i;
+    for (i = 0; i < iLen; i++)
+      if (!pchText[i])
+        pchText[i] = ' ';
+  }
 
   /* 非 UTF-8 的编辑区（例如按 GBK 打开的文档）先转宽字符再转 UTF-8 */
   if (iCodePage != SC_CP_UTF8) {
@@ -2264,6 +2303,11 @@ void OutlineUpdate( void )
 void PreviewToggle( BOOL bShow )
 {
   RECT rc;
+
+  if (bShow && bPlainTextMode) {
+    MsgBox(MBINFO,IDS_PLAINTEXT_NOPREVIEW);
+    return;
+  }
 
   if (bShow == bShowPreview && !(bShow && !IsWindow(hwndPreview)))
     return;
@@ -2323,6 +2367,11 @@ void OutlineToggle( BOOL bShow )
 {
   RECT rc;
 
+  if (bShow && bPlainTextMode) {
+    MsgBox(MBINFO,IDS_PLAINTEXT_NOOUTLINE);
+    return;
+  }
+
   if (bShow == bShowOutline && !(bShow && !IsWindow(hwndOutline)))
     return;
 
@@ -2369,7 +2418,7 @@ void MsgSize(HWND hwnd,WPARAM wParam,LPARAM lParam)
   HDWP hdwp;
 
   // Statusbar
-  int aWidth[6];
+  int aWidth[8];
 
   if (wParam == SIZE_MINIMIZED)
     return;
@@ -2461,9 +2510,11 @@ void MsgSize(HWND hwnd,WPARAM wParam,LPARAM lParam)
   aWidth[0] = max(120,min(cx/3,StatusCalcPaneWidth(hwndStatus,L"Ln 9'999'999 : 9'999'999   Col 9'999'999 : 999   Sel 9'999'999")));
   aWidth[1] = aWidth[0] + StatusCalcPaneWidth(hwndStatus,L"9'999'999 Bytes");
   aWidth[2] = aWidth[1] + StatusCalcPaneWidth(hwndStatus,L"Unicode BE BOM");
-  aWidth[3] = aWidth[2] + StatusCalcPaneWidth(hwndStatus,L"CR+LF");
+  aWidth[3] = aWidth[2] + StatusCalcPaneWidth(hwndStatus,L"Mixed CR+LF");
   aWidth[4] = aWidth[3] + StatusCalcPaneWidth(hwndStatus,L"OVR");
-  aWidth[5] = -1;
+  aWidth[5] = aWidth[4] + StatusCalcPaneWidth(hwndStatus,L"C/C++ Source Code");
+  aWidth[6] = aWidth[5] + StatusCalcPaneWidth(hwndStatus,L"Sel: 9'999'999 words  99'999'999 chars");
+  aWidth[7] = -1;
 
   SendMessage(hwndStatus,SB_SETPARTS,COUNTOF(aWidth),(LPARAM)aWidth);
 
@@ -2527,6 +2578,21 @@ void MsgInitMenu(HWND hwnd,WPARAM wParam,LPARAM lParam)
   CheckMenuRadioItem(hmenu,IDM_LINEENDINGS_CRLF,IDM_LINEENDINGS_CR,i,MF_BYCOMMAND);
 
   EnableCmd(hmenu,IDM_FILE_RECENT,(MRU_Enum(pFileMRU,0,NULL,0) > 0));
+
+  /* P4: always set both states, otherwise the items stay greyed after
+     switching from a plain-mode document back to a normal file. */
+  EnableCmd(hmenu,IDM_VIEW_MDPREVIEW,!bPlainTextMode);
+  EnableCmd(hmenu,IDM_VIEW_OUTLINE,!bPlainTextMode);
+  EnableCmd(hmenu,IDM_VIEW_HILITEWORD,!bPlainTextMode);
+  EnableCmd(hmenu,IDM_VIEW_SHOWINVISIBLE,!bPlainTextMode);
+  EnableCmd(hmenu,IDM_MD_ALIGNTABLE,!bPlainTextMode);
+  EnableCmd(hmenu,IDM_MD_CSVTOTABLE,!bPlainTextMode);
+  EnableCmd(hmenu,IDM_MD_TOC,!bPlainTextMode);
+  EnableCmd(hmenu,IDM_MD_LISTCONTINUE,!bPlainTextMode);
+  EnableCmd(hmenu,IDM_MD_COPYRICH,!bPlainTextMode);
+  EnableCmd(hmenu,IDM_MD_EXPORTHTML,!bPlainTextMode);
+  EnableCmd(hmenu,IDM_MD_PASTELINK,!bPlainTextMode);
+  EnableCmd(hmenu,IDM_MD_PASTEIMAGE,!bPlainTextMode);
 
   EnableCmd(hmenu,IDM_EDIT_UNDO,SendMessage(hwndEdit,SCI_CANUNDO,0,0) /*&& !bReadOnly*/);
   EnableCmd(hmenu,IDM_EDIT_REDO,SendMessage(hwndEdit,SCI_CANREDO,0,0) /*&& !bReadOnly*/);
@@ -2592,6 +2658,33 @@ void MsgInitMenu(HWND hwnd,WPARAM wParam,LPARAM lParam)
   EnableCmd(hmenu,IDM_EDIT_CHAR2HEX,i /*&& !bReadOnly*/);
   EnableCmd(hmenu,IDM_EDIT_HEX2CHAR,i /*&& !bReadOnly*/);
 
+  // selection-only text/codec commands (TextCmd.c)
+  EnableCmd(hmenu,IDM_EDIT_CASE_CAMEL,i);
+  EnableCmd(hmenu,IDM_EDIT_CASE_PASCAL,i);
+  EnableCmd(hmenu,IDM_EDIT_CASE_SNAKE,i);
+  EnableCmd(hmenu,IDM_EDIT_CASE_KEBAB,i);
+  EnableCmd(hmenu,IDM_EDIT_CASE_CONSTANT,i);
+  EnableCmd(hmenu,IDM_EDIT_TIMESTAMP,i);
+  EnableCmd(hmenu,IDM_EDIT_URLENCODEFULL,i);
+  EnableCmd(hmenu,IDM_EDIT_BASE64ENC_UTF8,i);
+  EnableCmd(hmenu,IDM_EDIT_BASE64ENC_ANSI,i);
+  EnableCmd(hmenu,IDM_EDIT_BASE64ENC_URL,i);
+  EnableCmd(hmenu,IDM_EDIT_BASE64DEC,i);
+  EnableCmd(hmenu,IDM_EDIT_UESC_JS,i);
+  EnableCmd(hmenu,IDM_EDIT_UESC_ES6,i);
+  EnableCmd(hmenu,IDM_EDIT_UESC_PY,i);
+  EnableCmd(hmenu,IDM_EDIT_UESC_HTML,i);
+  EnableCmd(hmenu,IDM_EDIT_UUNESCAPE,i);
+  EnableCmd(hmenu,IDM_EDIT_HTMLENC,i);
+  EnableCmd(hmenu,IDM_EDIT_HTMLENC_ALL,i);
+  EnableCmd(hmenu,IDM_EDIT_HTMLDEC,i);
+  EnableCmd(hmenu,IDM_EDIT_HEXENC_UTF8,i);
+  EnableCmd(hmenu,IDM_EDIT_HEXENC_ANSI,i);
+  EnableCmd(hmenu,IDM_EDIT_HEXENC_UTF16,i);
+  EnableCmd(hmenu,IDM_EDIT_HEXDEC_UTF8,i);
+  EnableCmd(hmenu,IDM_EDIT_HEXDEC_ANSI,i);
+  EnableCmd(hmenu,IDM_EDIT_HEXDEC_UTF16,i);
+
   //EnableCmd(hmenu,IDM_EDIT_INCREASENUM,i /*&& !bReadOnly*/);
   //EnableCmd(hmenu,IDM_EDIT_DECREASENUM,i /*&& !bReadOnly*/);
 
@@ -2640,6 +2733,11 @@ void MsgInitMenu(HWND hwnd,WPARAM wParam,LPARAM lParam)
   CheckCmd(hmenu,IDM_VIEW_WORDWRAPSYMBOLS,bShowWordWrapSymbols);
   CheckCmd(hmenu,IDM_VIEW_MATCHBRACES,bMatchBraces);
   CheckCmd(hmenu,IDM_VIEW_HILITEWORD,bHiliteWord);
+  CheckCmd(hmenu,IDM_VIEW_SHOWINVISIBLE,bShowInvisible);
+  CheckCmd(hmenu,IDM_VIEW_SHOWWORDCOUNT,bShowWordCount);
+  CheckCmd(hmenu,IDM_ENCODING_SMARTDETECT,bSmartEncodingDetect);
+  CheckCmd(hmenu,IDM_MD_LISTCONTINUE,bMdListContinue);
+  CheckCmd(hmenu,IDM_MD_DARKPREVIEW,g_bMarkdownDark);
   CheckCmd(hmenu,IDM_VIEW_TOOLBAR,bShowToolbar);
   EnableCmd(hmenu,IDM_VIEW_CUSTOMIZETB,bShowToolbar);
   CheckCmd(hmenu,IDM_VIEW_STATUSBAR,bShowStatusbar);
@@ -3281,6 +3379,30 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
 
 
     case IDM_EDIT_PASTE:
+      if (bPlainTextMode) {
+        /* Keep a single paste from pushing the document past what Scintilla
+           can represent (int positions). */
+        SIZE_T cbClip = 0;
+        if (OpenClipboard(hwnd)) {
+          HANDLE h = GetClipboardData(CF_UNICODETEXT);
+          if (h)
+            cbClip = GlobalSize(h);
+          CloseClipboard();
+        }
+        if ((ULONGLONG)SendMessage(hwndEdit,SCI_GETLENGTH,0,0) +
+            (ULONGLONG)cbClip * 3 + 16 > LG_EDITOR_MAX_DOC) {
+          MsgBox(MBWARN,IDS_ERR_DOC_LIMIT_EDIT);
+          break;
+        }
+      }
+      if (SendMessage(hwndEdit,SCI_GETLEXER,0,0) == SCLEX_MARKDOWN) {
+        if (MdCmd_PasteLink(hwndEdit,FALSE))
+          break;
+        // image only (text wins when both are present, e.g. copied from Office)
+        if (!IsClipboardFormatAvailable(CF_UNICODETEXT) && MdCmd_CanPasteImage() &&
+            MdCmd_PasteImage(hwnd,hwndEdit,szCurFile))
+          break;
+      }
       SendMessage(hwndEdit,SCI_PASTE,0,0);
       break;
 
@@ -3873,6 +3995,49 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
       break;
 
 
+    case IDM_EDIT_CASE_CAMEL:
+    case IDM_EDIT_CASE_PASCAL:
+    case IDM_EDIT_CASE_SNAKE:
+    case IDM_EDIT_CASE_KEBAB:
+    case IDM_EDIT_CASE_CONSTANT:
+    case IDM_EDIT_TIMESTAMP:
+    case IDM_EDIT_TOHALFWIDTH:
+    case IDM_EDIT_TOFULLWIDTH:
+    case IDM_EDIT_TOTRADITIONAL:
+    case IDM_EDIT_TOSIMPLIFIED:
+    case IDM_EDIT_NORM_NFC:
+    case IDM_EDIT_NORM_NFD:
+    case IDM_EDIT_NORM_NFKC:
+    case IDM_EDIT_NORM_NFKD:
+    case IDM_EDIT_CJKSPACING:
+    case IDM_EDIT_PUNCT_ZH:
+    case IDM_EDIT_PUNCT_EN:
+    case IDM_EDIT_URLENCODEFULL:
+    case IDM_EDIT_BASE64ENC_UTF8:
+    case IDM_EDIT_BASE64ENC_ANSI:
+    case IDM_EDIT_BASE64ENC_URL:
+    case IDM_EDIT_BASE64DEC:
+    case IDM_EDIT_UESC_JS:
+    case IDM_EDIT_UESC_ES6:
+    case IDM_EDIT_UESC_PY:
+    case IDM_EDIT_UESC_HTML:
+    case IDM_EDIT_UUNESCAPE:
+    case IDM_EDIT_HTMLENC:
+    case IDM_EDIT_HTMLENC_ALL:
+    case IDM_EDIT_HTMLDEC:
+    case IDM_EDIT_HEXENC_UTF8:
+    case IDM_EDIT_HEXENC_ANSI:
+    case IDM_EDIT_HEXENC_UTF16:
+    case IDM_EDIT_HEXDEC_UTF8:
+    case IDM_EDIT_HEXDEC_ANSI:
+    case IDM_EDIT_HEXDEC_UTF16:
+    case IDM_EDIT_MOJIBAKE:
+    case IDM_EDIT_DIGEST:
+    case IDM_EDIT_FILTERLINES:
+      TextCmd_Run(hwnd,hwndEdit,LOWORD(wParam));
+      break;
+
+
     case IDM_EDIT_URLENCODE:
       BeginWaitCursor();
       EditURLEncode(hwndEdit);
@@ -4293,9 +4458,89 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
 
     case IDM_VIEW_HILITEWORD:
       bHiliteWord = (bHiliteWord) ? FALSE : TRUE;
-      EditHiliteSameWord(hwndEdit);
+      if (!bPlainTextMode)
+        EditHiliteSameWord(hwndEdit);
       UpdateToolbar();
       UpdateStatusbar();
+      break;
+
+
+    case IDM_VIEW_SHOWINVISIBLE:
+      bShowInvisible = (bShowInvisible) ? FALSE : TRUE;
+      if (!bPlainTextMode)
+        SI_MarkInvisible(hwndEdit,bShowInvisible);
+      break;
+
+
+    case IDM_VIEW_SHOWWORDCOUNT:
+      bShowWordCount = (bShowWordCount) ? FALSE : TRUE;
+      UpdateStatusCounts(TRUE);
+      break;
+
+
+    case IDM_ENCODING_SMARTDETECT:
+      bSmartEncodingDetect = (bSmartEncodingDetect) ? FALSE : TRUE;
+      break;
+
+
+    case IDM_MD_ALIGNTABLE:
+    case IDM_MD_CSVTOTABLE:
+    case IDM_MD_TOC:
+    case IDM_MD_LISTCONTINUE:
+    case IDM_MD_COPYRICH:
+    case IDM_MD_EXPORTHTML:
+    case IDM_MD_PASTELINK:
+    case IDM_MD_PASTEIMAGE:
+      if (bPlainTextMode) {
+        MsgBox(MBINFO,IDS_PLAINTEXT_NOMD);
+        break;
+      }
+      MdCmd_RunEx(hwnd,hwndEdit,LOWORD(wParam),szCurFile);
+      break;
+
+
+    case IDM_MD_DARKPREVIEW:
+      g_bMarkdownDark = !g_bMarkdownDark;
+      bPreviewDocLoaded = FALSE;   // the CSS lives in the page shell: reload it
+      if (hwndPreview)
+        PreviewUpdate();
+      break;
+
+
+    case IDM_EDIT_NBSPTOSPACE:
+      {
+        int n = SI_NbspToSpace(hwndEdit);
+        if (n < 0)
+          MsgBox(MBINFO,IDS_SELRECT);
+        else if (n == 0)
+          InfoBox(0,L"MsgInvisibleNone",IDS_SI_INVISIBLE_NONE);
+        else
+          InfoBox(0,L"MsgInvisibleRemoved",IDS_SI_INVISIBLE_REMOVED,n);
+      }
+      break;
+
+
+    case IDM_EDIT_REMOVEINVISIBLE:
+      {
+        int n = SI_RemoveInvisible(hwndEdit);
+        if (n < 0)
+          MsgBox(MBINFO,IDS_SELRECT);
+        else if (n == 0)
+          InfoBox(0,L"MsgInvisibleNone",IDS_SI_INVISIBLE_NONE);
+        else
+          InfoBox(0,L"MsgInvisibleRemoved",IDS_SI_INVISIBLE_REMOVED,n);
+      }
+      break;
+
+
+    case IDM_EDIT_NEXTINVALIDUTF8:
+      {
+        int r = SI_NextInvalidUtf8(hwndEdit);
+        if (r < 0)
+          MsgBox(MBINFO,IDS_SI_UTF8_NOTUTF8);
+        else if (r == 0)
+          InfoBox(0,L"MsgInvalidUtf8None",IDS_SI_UTF8_NONE);
+      }
       break;
 
 
@@ -4454,6 +4699,7 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
         flagAlwaysOnTop = 0;
         SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE);
       }
+      UpdateToolbar();
       break;
 
 
@@ -5288,6 +5534,11 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
       break;
 
 
+    case IDT_VIEW_ALWAYSONTOP:
+      SendMessage(hwnd,WM_COMMAND,MAKELONG(IDM_VIEW_ALWAYSONTOP,1),0);
+      break;
+
+
     case IDT_FILE_EXIT:
       SendMessage(hwnd,WM_CLOSE,0,0);
       break;
@@ -5391,16 +5642,19 @@ LRESULT MsgNotify(HWND hwnd,WPARAM wParam,LPARAM lParam)
               int iPos;
               char c;
 
-              int iEndStyled = (int)SendMessage(hwndEdit,SCI_GETENDSTYLED,0,0);
-              if (iEndStyled < (int)SendMessage(hwndEdit,SCI_GETLENGTH,0,0)) {
-                int iLine = (int)SendMessage(hwndEdit,SCI_LINEFROMPOSITION,iEndStyled,0);
-                int iEndStyled = (int)SendMessage(hwndEdit,SCI_POSITIONFROMLINE,iLine,0);
-                SendMessage(hwndEdit,SCI_COLOURISE,iEndStyled,-1);
-              }
+              // Large documents: only extend styling into the visible window.
+              EditEnsureStyledView(hwndEdit);
 
               iPos = (int)SendMessage(hwndEdit,SCI_GETCURRENTPOS,0,0);
               c = (char)SendMessage(hwndEdit,SCI_GETCHARAT,iPos,0);
-              if (StrChrA("()[]{}",c)) {
+              // If a far jump has not been styled up to the caret yet, the
+              // style at the caret is stale: skip this round, the paint that
+              // follows will extend the range and the next update will match.
+              if (iPos > (int)SendMessage(hwndEdit,SCI_GETENDSTYLED,0,0)) {
+                SendMessage(hwndEdit,SCI_BRACEHIGHLIGHT,(WPARAM)-1,(LPARAM)-1);
+                SendMessage(hwndEdit,SCI_SETHIGHLIGHTGUIDE,0,0);
+              }
+              else if (StrChrA("()[]{}",c)) {
                 int iBrace2 = (int)SendMessage(hwndEdit,SCI_BRACEMATCH,iPos,0);
                 if (iBrace2 != -1) {
                   int col1 = (int)SendMessage(hwndEdit,SCI_GETCOLUMN,iPos,0);
@@ -5439,13 +5693,20 @@ LRESULT MsgNotify(HWND hwnd,WPARAM wParam,LPARAM lParam)
             }
 
             /* 双击选词后高亮全文档同词（不限格式）*/
-            EditHiliteSameWord(hwndEdit);
+            if (!bPlainTextMode)
+              EditHiliteSameWord(hwndEdit);
           }
           break;
 
         case SCN_CHARADDED:
+          // Markdown list continuation (takes priority over auto indent)
+          if ((scn->ch == '\x0D' || scn->ch == '\x0A') &&
+              ((SC_EOL_CRLF == iEOLMode && scn->ch == '\x0A') || SC_EOL_CRLF != iEOLMode) &&
+              SendMessage(hwndEdit,SCI_GETLEXER,0,0) == SCLEX_MARKDOWN &&
+              MdCmd_OnNewLine(hwndEdit))
+            ;
           // Auto indent
-          if (bAutoIndent && (scn->ch == '\x0D' || scn->ch == '\x0A'))
+          else if (bAutoIndent && (scn->ch == '\x0D' || scn->ch == '\x0A'))
           {
             // in CRLF mode handle LF only...
             if ((SC_EOL_CRLF == iEOLMode && scn->ch != '\x0A') || SC_EOL_CRLF != iEOLMode)
@@ -5563,6 +5824,9 @@ LRESULT MsgNotify(HWND hwnd,WPARAM wParam,LPARAM lParam)
           break;
 
         case SCN_MODIFIED:
+          if (scn->modificationType & (SC_MOD_INSERTTEXT|SC_MOD_DELETETEXT))
+            SetTimer(hwnd,ID_STATSTIMER,250,NULL);
+          // fall through
         case SCN_ZOOM:
           UpdateLineNumberWidth();
           /* 预览或大纲任一可见就排一次更新，timer 里分别判断 */
@@ -5638,8 +5902,8 @@ LRESULT MsgNotify(HWND hwnd,WPARAM wParam,LPARAM lParam)
             switch (pnmm->dwItemSpec)
             {
               case STATUS_EOLMODE:
-                SendMessage(hwndEdit,SCI_CONVERTEOLS,SendMessage(hwndEdit,SCI_GETEOLMODE,0,0),0);
-                EditFixPositions(hwndEdit);
+                if (StatusEolIsMixed())
+                  SetTimer(hwnd,ID_EOLCLICKTIMER,GetDoubleClickTime(),NULL);
                 return TRUE;
 
               default:
@@ -5659,6 +5923,7 @@ LRESULT MsgNotify(HWND hwnd,WPARAM wParam,LPARAM lParam)
                 return TRUE;
 
               case STATUS_EOLMODE:
+                KillTimer(hwnd,ID_EOLCLICKTIMER);
                 if (iEOLMode == SC_EOL_CRLF)
                   i = IDM_LINEENDINGS_CRLF;
                 else if (iEOLMode == SC_EOL_LF)
@@ -5677,6 +5942,18 @@ LRESULT MsgNotify(HWND hwnd,WPARAM wParam,LPARAM lParam)
 
               case STATUS_OVRMODE:
                 SendMessage(hwndEdit,SCI_EDITTOGGLEOVERTYPE,0,0);
+                return TRUE;
+
+              case STATUS_CHARINFO:
+                {
+                  WCHAR tchInfo[128];
+                  int iPos = (int)SendMessage(hwndEdit,SCI_GETCURRENTPOS,0,0);
+                  SI_CharInfo(hwndEdit,iPos,GetACP(),tchInfo);
+                  if (tchInfo[0]) {
+                    SI_CopyToClipboard(hwnd,tchInfo);
+                    MessageBox(hwnd,tchInfo,L"notepad2md",MB_OK|MB_ICONINFORMATION);
+                  }
+                }
                 return TRUE;
 
               default:
@@ -5787,8 +6064,24 @@ void LoadSettings()
   if (bShowWordWrapSymbols) bShowWordWrapSymbols = 1;
 
   bMatchBraces = IniSectionGetInt(pIniSection,L"MatchBraces",1);
+  iLargeFileColouriseMB = IniSectionGetInt(pIniSection,L"LargeFileColouriseMB",5);
+  if (iLargeFileColouriseMB < 0) iLargeFileColouriseMB = 0;
+  if (iLargeFileColouriseMB > 2048) iLargeFileColouriseMB = 2048;
   bHiliteWord = IniSectionGetInt(pIniSection,L"HiliteWord",1);
   if (bHiliteWord) bHiliteWord = 1;
+  bShowInvisible = IniSectionGetInt(pIniSection,L"ShowInvisibleChars",1);
+  if (bShowInvisible) bShowInvisible = 1;
+  bShowWordCount = IniSectionGetInt(pIniSection,L"ShowWordCount",1);
+  if (bShowWordCount) bShowWordCount = 1;
+
+  bSmartEncodingDetect = IniSectionGetInt(pIniSection,L"SmartEncodingDetect",1) ? 1 : 0;
+  bMdListContinue = IniSectionGetInt(pIniSection,L"MarkdownListContinue",1) ? 1 : 0;
+  g_bMarkdownDark = IniSectionGetInt(pIniSection,L"MarkdownDarkPreview",0) ? 1 : 0;
+  {
+    WCHAR tchRecent[64];
+    IniSectionGetString(pIniSection,L"RecentEncodings",L"",tchRecent,COUNTOF(tchRecent));
+    Encoding_LoadRecent(tchRecent);
+  }
   if (bMatchBraces) bMatchBraces = 1;
 
   bAutoCloseTags = IniSectionGetInt(pIniSection,L"AutoCloseTags",0);
@@ -6081,7 +6374,18 @@ void SaveSettings(BOOL bSaveSettingsNow)
   IniSectionSetInt(pIniSection,L"WordWrapSymbols",iWordWrapSymbols);
   IniSectionSetInt(pIniSection,L"ShowWordWrapSymbols",bShowWordWrapSymbols);
   IniSectionSetInt(pIniSection,L"MatchBraces",bMatchBraces);
+  IniSectionSetInt(pIniSection,L"LargeFileColouriseMB",iLargeFileColouriseMB);
   IniSectionSetInt(pIniSection,L"HiliteWord",bHiliteWord);
+  IniSectionSetInt(pIniSection,L"ShowInvisibleChars",bShowInvisible);
+  IniSectionSetInt(pIniSection,L"ShowWordCount",bShowWordCount);
+  IniSectionSetInt(pIniSection,L"SmartEncodingDetect",bSmartEncodingDetect);
+  IniSectionSetInt(pIniSection,L"MarkdownListContinue",bMdListContinue);
+  IniSectionSetInt(pIniSection,L"MarkdownDarkPreview",g_bMarkdownDark);
+  {
+    WCHAR tchRecent[64];
+    Encoding_SaveRecent(tchRecent,COUNTOF(tchRecent));
+    IniSectionSetString(pIniSection,L"RecentEncodings",tchRecent);
+  }
   IniSectionSetInt(pIniSection,L"AutoCloseTags",bAutoCloseTags);
   IniSectionSetInt(pIniSection,L"HighlightCurrentLine",bHiliteCurrentLine);
   IniSectionSetInt(pIniSection,L"AutoIndent",bAutoIndent);
@@ -6863,6 +7167,7 @@ void UpdateToolbar()
 
   CheckTool(IDT_VIEW_WORDWRAP,fWordWrap);
   CheckTool(IDT_VIEW_MDPREVIEW,bShowPreview);
+  CheckTool(IDT_VIEW_ALWAYSONTOP,((bAlwaysOnTop || flagAlwaysOnTop == 2) && flagAlwaysOnTop != 1));
 
 }
 
@@ -6945,6 +7250,11 @@ void UpdateStatusbar()
     lstrcpy(tchEOLMode,L"LF");
   else
     lstrcpy(tchEOLMode,L"CR+LF");
+  if (StatusEolIsMixed()) {
+    WCHAR tchMode[16];
+    lstrcpy(tchMode,tchEOLMode);
+    FormatString(tchEOLMode,COUNTOF(tchEOLMode),IDS_SI_EOL_MIXED,tchMode);
+  }
 
   if (SendMessage(hwndEdit,SCI_GETOVERTYPE,0,0))
     lstrcpy(tchOvrMode,L"OVR");
@@ -6963,13 +7273,129 @@ void UpdateStatusbar()
     GetString(IDS_ENCODING_NOBOM,tchNoBOM,COUNTOF(tchNoBOM));
     StrCatN(tchEncoding,tchNoBOM,COUNTOF(tchEncoding));
   }
+  if (iEncDetectConfidence < 70) {
+    WCHAR tchLow[8];
+    GetString(IDS_ENC_LOWCONF,tchLow,COUNTOF(tchLow));
+    StrCatN(tchEncoding,tchLow,COUNTOF(tchEncoding));
+  }
   StatusSetText(hwndStatus,STATUS_CODEPAGE,tchEncoding);
   StatusSetText(hwndStatus,STATUS_EOLMODE,tchEOLMode);
   StatusSetText(hwndStatus,STATUS_OVRMODE,tchOvrMode);
   StatusSetText(hwndStatus,STATUS_LEXER,tchLexerName);
 
+  {
+    WCHAR tchChar[128];
+    UINT cpLegacy = (mEncoding[iEncoding].uFlags & NCP_8BIT) ?
+                      mEncoding[iEncoding].uCodePage : 0;
+    SI_CharInfo(hwndEdit,iPos,cpLegacy,tchChar);
+    StatusSetText(hwndStatus,STATUS_CHARINFO,tchChar);
+  }
+
+  // Selection changes are cheap to recount; text edits go through ID_STATSTIMER.
+  UpdateStatusCounts(FALSE);
+
   //InvalidateRect(hwndStatus,NULL,TRUE);
 
+}
+
+
+//=============================================================================
+//
+//  UpdateStatusCounts()
+//
+//  bText: the text changed, so recount line endings and repaint the
+//  invisible-character marks as well as the word/char counts.
+//
+void UpdateStatusCounts(BOOL bText)
+{
+  static BOOL bLastSel = TRUE;
+  static int iLastSels = -1;
+  TT_COUNTS c;
+  BOOL bSel;
+  int iSelStart, iSelEnd, iSels;
+  WCHAR tch[128], tchWords[32], tchChars[32];
+
+  if (bText) {
+    BOOL bWasMixed = StatusEolIsMixed();
+    SI_CountEol(hwndEdit,&nEolCrlf,&nEolLf,&nEolCr);
+    SI_MarkInvisible(hwndEdit,bShowInvisible);
+    if (bWasMixed != StatusEolIsMixed())
+      UpdateStatusbar();
+  }
+
+  if (!bShowStatusbar)
+    return;
+  if (bPlainTextMode) {
+    GetString(IDS_PLAINTEXT_COUNT,tch,COUNTOF(tch));
+    StatusSetText(hwndStatus,STATUS_TEXTCOUNT,tch);
+    return;
+  }
+  if (!bShowWordCount) {
+    StatusSetText(hwndStatus,STATUS_TEXTCOUNT,L"");
+    return;
+  }
+
+  iSelStart = (int)SendMessage(hwndEdit,SCI_GETSELECTIONSTART,0,0);
+  iSelEnd = (int)SendMessage(hwndEdit,SCI_GETSELECTIONEND,0,0);
+  iSels = (int)SendMessage(hwndEdit,SCI_GETSELECTIONS,0,0);
+  // A caret move with no selection before or after keeps the document counts.
+  if (!bText && !bLastSel && iSelStart == iSelEnd && iSels == 1 && iLastSels == 1)
+    return;
+  iLastSels = iSels;
+
+  if (!SI_CountText(hwndEdit,&bSel,&c)) {
+    bLastSel = bSel;
+    GetString(IDS_SI_COUNT_SKIPPED,tch,COUNTOF(tch));
+    StatusSetText(hwndStatus,STATUS_TEXTCOUNT,tch);
+    return;
+  }
+  bLastSel = bSel;
+  wsprintf(tchWords,L"%i",c.wordsTotal);
+  FormatNumberStr(tchWords);
+  wsprintf(tchChars,L"%i",c.chars);
+  FormatNumberStr(tchChars);
+  FormatString(tch,COUNTOF(tch),bSel ? IDS_SI_COUNT_SEL : IDS_SI_COUNT_DOC,tchWords,tchChars);
+
+  if (bSel) {
+    TT_NUMSTATS ns;
+    if (SI_NumberStats(hwndEdit,&ns) && ns.count >= 1) {
+      WCHAR tchNum[128], tchSum[40], tchAvg[40], tchCnt[16];
+      SI_FormatNumber(ns.sum,tchSum,COUNTOF(tchSum));
+      SI_FormatNumber(ns.avg,tchAvg,COUNTOF(tchAvg));
+      wsprintf(tchCnt,L"%i",(int)ns.count);
+      FormatString(tchNum,COUNTOF(tchNum),IDS_SI_NUMSTATS,tchSum,tchAvg,tchCnt);
+      StrCatBuff(tch,tchNum,COUNTOF(tch));
+    }
+  }
+  StatusSetText(hwndStatus,STATUS_TEXTCOUNT,tch);
+}
+
+
+BOOL StatusEolIsMixed()
+{
+  return ((nEolCrlf != 0) + (nEolLf != 0) + (nEolCr != 0)) > 1;
+}
+
+
+// Single click on the line-ending part: offer to unify mixed line endings.
+void StatusEolClick()
+{
+  WCHAR tchMode[16];
+  if (!StatusEolIsMixed())
+    return;
+  if (iEOLMode == SC_EOL_CR)
+    lstrcpy(tchMode,L"CR");
+  else if (iEOLMode == SC_EOL_LF)
+    lstrcpy(tchMode,L"LF");
+  else
+    lstrcpy(tchMode,L"CR+LF");
+  if (MsgBox(MBYESNO,IDS_SI_EOL_ASKCONVERT,
+             (int)nEolCrlf,(int)nEolLf,(int)nEolCr,tchMode) != IDYES)
+    return;
+  SendMessage(hwndEdit,SCI_CONVERTEOLS,SendMessage(hwndEdit,SCI_GETEOLMODE,0,0),0);
+  EditFixPositions(hwndEdit);
+  UpdateStatusCounts(TRUE);
+  UpdateStatusbar();
 }
 
 
@@ -7009,7 +7435,8 @@ void UpdateLineNumberWidth()
 //
 BOOL FileIO(BOOL fLoad,LPCWSTR psz,BOOL bNoEncDetect,int *ienc,int *ieol,
             BOOL *pbUnicodeErr,BOOL *pbFileTooBig,
-            BOOL *pbCancelDataLoss,BOOL bSaveCopy)
+            BOOL *pbCancelDataLoss,BOOL bSaveCopy,BOOL *pbDocTouched,
+            BOOL *pbPlainText)
 {
   WCHAR tch[MAX_PATH+40];
   BOOL fSuccess;
@@ -7026,7 +7453,7 @@ BOOL FileIO(BOOL fLoad,LPCWSTR psz,BOOL bNoEncDetect,int *ienc,int *ieol,
   UpdateWindow(hwndStatus);
 
   if (fLoad)
-    fSuccess = EditLoadFile(hwndEdit,psz,bNoEncDetect,ienc,ieol,pbUnicodeErr,pbFileTooBig);
+    fSuccess = EditLoadFile(hwndEdit,psz,bNoEncDetect,ienc,ieol,pbUnicodeErr,pbFileTooBig,pbDocTouched,pbPlainText);
   else
     fSuccess = EditSaveFile(hwndEdit,psz,*ienc,pbCancelDataLoss,bSaveCopy);
 
@@ -7041,6 +7468,36 @@ BOOL FileIO(BOOL fLoad,LPCWSTR psz,BOOL bNoEncDetect,int *ienc,int *ieol,
 }
 
 
+// Failure of a load that already cleared the editor must not leave an empty
+// document pointing at the file we just failed to read: saving would truncate it.
+static void FileResetToUntitled(void)
+{
+  bPlainTextMode = FALSE;
+  lstrcpy(szCurFile,L"");
+  RunCmd_SetCurrentFile(L"");
+  SetDlgItemText(hwndMain,IDC_FILENAME,szCurFile);
+  FileVars_Init(NULL,0,&fvCurFile);
+  EditSetNewText(hwndEdit,"",0);
+  Style_SetLexer(hwndEdit,NULL);
+  UpdateLineNumberWidth();
+  bModified = FALSE;
+  bReadOnly = FALSE;
+  iEOLMode = iLineEndings[iDefaultEOLMode];
+  SendMessage(hwndEdit,SCI_SETEOLMODE,iLineEndings[iDefaultEOLMode],0);
+  iEncoding = iDefaultEncoding;
+  iOriginalEncoding = iDefaultEncoding;
+  iEncDetectConfidence = 100;
+  SendMessage(hwndEdit,SCI_SETCODEPAGE,(iDefaultEncoding == CPI_DEFAULT) ? iDefaultCodePage : SC_CP_UTF8,0);
+  EditSetNewText(hwndEdit,"",0);
+  SetWindowTitle(hwndMain,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,iPathNameFormat,
+    bModified || iEncoding != iOriginalEncoding,
+    IDS_READONLY,bReadOnly,szTitleExcerpt);
+  InstallFileWatching(NULL);
+  EditClearFindMarks(hwndEdit);
+  UpdateStatusCounts(TRUE);
+  UpdateStatusbar();
+}
+
 //=============================================================================
 //
 //  FileLoad()
@@ -7053,6 +7510,8 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
   BOOL fSuccess;
   BOOL bUnicodeErr = FALSE;
   BOOL bFileTooBig = FALSE;
+  BOOL bDocTouched = FALSE;
+  BOOL bPlainText = FALSE;
 
   if (!bDontSave)
   {
@@ -7061,6 +7520,7 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
   }
 
   if (bNew) {
+    bPlainTextMode = FALSE;
     lstrcpy(szCurFile,L"");
     RunCmd_SetCurrentFile(L"");
     SetDlgItemText(hwndMain,IDC_FILENAME,szCurFile);
@@ -7077,6 +7537,7 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
     SendMessage(hwndEdit,SCI_SETEOLMODE,iLineEndings[iDefaultEOLMode],0);
     iEncoding = iDefaultEncoding;
     iOriginalEncoding = iDefaultEncoding;
+    iEncDetectConfidence = 100;
     SendMessage(hwndEdit,SCI_SETCODEPAGE,(iDefaultEncoding == CPI_DEFAULT) ? iDefaultCodePage : SC_CP_UTF8,0);
     EditSetNewText(hwndEdit,"",0);
     SetWindowTitle(hwndMain,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
@@ -7088,6 +7549,9 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
       iFileWatchingMode = 0;
     InstallFileWatching(NULL);
 
+    EditClearFindMarks(hwndEdit);
+    UpdateStatusCounts(TRUE);
+    UpdateStatusbar();
     return TRUE;
   }
 
@@ -7153,15 +7617,18 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
   }
 
   else
-    fSuccess = FileIO(TRUE,szFileName,bNoEncDetect,&iEncoding,&iEOLMode,&bUnicodeErr,&bFileTooBig,NULL,FALSE);
+    fSuccess = FileIO(TRUE,szFileName,bNoEncDetect,&iEncoding,&iEOLMode,&bUnicodeErr,&bFileTooBig,NULL,FALSE,&bDocTouched,&bPlainText);
 
   if (fSuccess) {
+    bPlainTextMode = bPlainText;
     lstrcpy(szCurFile,szFileName);
     SetDlgItemText(hwndMain,IDC_FILENAME,szCurFile);
     SetDlgItemInt(hwndMain,IDC_REUSELOCK,GetTickCount(),FALSE);
     if (!fKeepTitleExcerpt)
       lstrcpy(szTitleExcerpt,L"");
-    if (!flagLexerSpecified) // flag will be cleared
+    if (bPlainTextMode)
+      Style_SetDefaultLexer(hwndEdit);   /* P3: plain text stays SCLEX_NULL */
+    else if (!flagLexerSpecified) // flag will be cleared
       Style_SetLexerFromFile(hwndEdit,szCurFile);
     UpdateLineNumberWidth();
     iOriginalEncoding = iEncoding;
@@ -7209,14 +7676,20 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
       MsgBox(MBWARN,IDS_ERR_UNICODE);
   }
 
-  else if (!bFileTooBig)
-    MsgBox(MBWARN,IDS_ERR_LOADFILE,szFileName);
+  else {
+    if (bDocTouched)
+      FileResetToUntitled();
+    if (!bFileTooBig)
+      MsgBox(MBWARN,IDS_ERR_LOADFILE,szFileName);
+  }
 
   /* notepad2md：文件内容已就位，同步大纲面板 */
   if (bShowOutline && IsWindow(hwndOutline))
     OutlineUpdate();
 
-  /* notepad2md：同步输出面板的 %FILE% 变量 */
+  EditClearFindMarks(hwndEdit);
+  UpdateStatusCounts(TRUE);
+  UpdateStatusbar();
 
   return(fSuccess);
 }
@@ -7298,7 +7771,7 @@ BOOL FileSave(BOOL bSaveAlways,BOOL bAsk,BOOL bSaveAs,BOOL bSaveCopy)
 
     if (SaveFileDlg(hwndMain,tchFile,COUNTOF(tchFile),tchInitialDir))
     {
-      if (fSuccess = FileIO(FALSE,tchFile,FALSE,&iEncoding,&iEOLMode,NULL,NULL,&bCancelDataLoss,bSaveCopy))
+      if (fSuccess = FileIO(FALSE,tchFile,FALSE,&iEncoding,&iEOLMode,NULL,NULL,&bCancelDataLoss,bSaveCopy,NULL,NULL))
       {
         if (!bSaveCopy)
         {
@@ -7323,7 +7796,17 @@ BOOL FileSave(BOOL bSaveAlways,BOOL bAsk,BOOL bSaveAs,BOOL bSaveCopy)
   }
 
   else
-    fSuccess = FileIO(FALSE,szCurFile,FALSE,&iEncoding,&iEOLMode,NULL,NULL,&bCancelDataLoss,FALSE);
+    fSuccess = FileIO(FALSE,szCurFile,FALSE,&iEncoding,&iEOLMode,NULL,NULL,&bCancelDataLoss,FALSE,NULL,NULL);
+
+  if (bCancelDataLoss == 2) {   // user chose "save as UTF-8" in the data-loss prompt
+    bCancelDataLoss = FALSE;
+    if (!bSaveCopy) {
+      iEncoding = CPI_UTF8;
+      Encoding_AddRecent(CPI_UTF8);
+      UpdateToolbar();
+      UpdateStatusbar();
+    }
+  }
 
   if (fSuccess)
   {

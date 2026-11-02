@@ -157,7 +157,7 @@ EDITLEXER lexHTML = { SCLEX_HTML, 63001, L"Web Source Code", L"html; htm; asp; a
                       { SCE_HJ_KEYWORD, 63163, L"JS Keyword", L"bold; fore:#A46000", L"" },
                       { SCE_HJ_WORD, 63162, L"JS Identifier", L"", L"" },
                       { MULTI_STYLE(SCE_HJ_DOUBLESTRING,SCE_HJ_SINGLESTRING,SCE_HJ_STRINGEOL,0), 63164, L"JS String", L"fore:#008000", L"" },
-                      { SCE_HJ_REGEX, 63166, L"JS Regex", L"fore:#006633; back:#FFF1A8", L"" },
+                      { SCE_HJ_REGEX, 63166, L"JS Regex", L"fore:#006633", L"" },
                       { SCE_HJ_NUMBER, 63161, L"JS Number", L"fore:#FF0000", L"" },
                       { SCE_HJ_SYMBOLS, 63165, L"JS Symbols", L"fore:#B000B0", L"" },
                       { MULTI_STYLE(SCE_HJA_DEFAULT,SCE_HJA_START,0,0), 63167, L"ASP JS Default", L"", L"" },
@@ -165,7 +165,7 @@ EDITLEXER lexHTML = { SCLEX_HTML, 63001, L"Web Source Code", L"html; htm; asp; a
                       { SCE_HJA_KEYWORD, 63171, L"ASP JS Keyword", L"bold; fore:#A46000", L"" },
                       { SCE_HJA_WORD, 63170, L"ASP JS Identifier", L"", L"" },
                       { MULTI_STYLE(SCE_HJA_DOUBLESTRING,SCE_HJA_SINGLESTRING,SCE_HJA_STRINGEOL,0), 63172, L"ASP JS String", L"fore:#008000", L"" },
-                      { SCE_HJA_REGEX, 63174, L"ASP JS Regex", L"fore:#006633; back:#FFF1A8", L"" },
+                      { SCE_HJA_REGEX, 63174, L"ASP JS Regex", L"fore:#006633", L"" },
                       { SCE_HJA_NUMBER, 63169, L"ASP JS Number", L"fore:#FF0000", L"" },
                       { SCE_HJA_SYMBOLS, 63173, L"ASP JS Symbols", L"fore:#B000B0", L"" },
                       { MULTI_STYLE(SCE_HB_DEFAULT,SCE_HB_START,0,0), 63175, L"VBS Default", L"", L"" },
@@ -299,7 +299,7 @@ EDITLEXER lexCSS = { SCLEX_CSS, 63003, L"CSS Style Sheets", L"css", L"", &KeyWor
                      { SCE_CSS_VALUE, 63201, L"Value", L"fore:#3A6EA5", L"" },
                      { SCE_CSS_OPERATOR, 63132, L"Operator", L"fore:#B000B0", L"" },
                      { SCE_CSS_IMPORTANT, 63202, L"Important", L"bold; fore:#C80000", L"" },
-                     { SCE_CSS_DIRECTIVE, 63203, L"Directive", L"bold; fore:#000000; back:#FFF1A8", L"" },
+                     { SCE_CSS_DIRECTIVE, 63203, L"Directive", L"bold; fore:#000000", L"" },
                      { -1, 00000, L"", L"", L"" } } };
 
 
@@ -405,7 +405,7 @@ EDITLEXER lexMAK = { SCLEX_MAKEFILE, 63007, L"Makefiles", L"mak; make; mk; dsp",
                      { SCE_MAKE_COMMENT, 63127, L"Comment", L"fore:#008000", L"" },
                      { MULTI_STYLE(SCE_MAKE_IDENTIFIER,SCE_MAKE_IDEOL,0,0), 63129, L"Identifier", L"fore:#003CE6", L"" },
                      { SCE_MAKE_OPERATOR, 63132, L"Operator", L"", L"" },
-                     { SCE_MAKE_TARGET, 63204, L"Target", L"fore:#003CE6; back:#FFC000", L"" },
+                     { SCE_MAKE_TARGET, 63204, L"Target", L"fore:#003CE6", L"" },
                      { SCE_MAKE_PREPROCESSOR, 63133, L"Preprocessor", L"fore:#FF8000", L"" },
                      { -1, 00000, L"", L"", L"" } } };
 
@@ -488,7 +488,7 @@ EDITLEXER lexJS = { SCLEX_CPP, 63010, L"JavaScript", L"js; jse; jsm; mjs; cjs; j
                     { SCE_C_WORD, 63128, L"Keyword", L"bold; fore:#A46000", L"" },
                     { SCE_C_IDENTIFIER, 63129, L"Identifier", L"", L"" },
                     { MULTI_STYLE(SCE_C_STRING,SCE_C_CHARACTER,SCE_C_STRINGEOL,SCE_C_VERBATIM), 63131, L"String", L"fore:#008000", L"" },
-                    { SCE_C_REGEX, 63135, L"Regex", L"fore:#006633; back:#FFF1A8", L"" },
+                    { SCE_C_REGEX, 63135, L"Regex", L"fore:#006633", L"" },
                     { SCE_C_NUMBER, 63130, L"Number", L"fore:#FF0000", L"" },
                     { SCE_C_OPERATOR, 63132, L"Operator", L"fore:#B000B0", L"" },
                     //{ SCE_C_UUID, L"UUID", L"", L"" },
@@ -515,7 +515,7 @@ EDITLEXER lexJAVA = { SCLEX_CPP, 63011, L"Java Source Code", L"java", L"", &KeyW
                       { SCE_C_WORD, 63128, L"Keyword", L"bold; fore:#A46000", L"" },
                       { SCE_C_IDENTIFIER, 63129, L"Identifier", L"", L"" },
                       { MULTI_STYLE(SCE_C_STRING,SCE_C_CHARACTER,SCE_C_STRINGEOL,SCE_C_VERBATIM), 63131, L"String", L"fore:#008000", L"" },
-                      { SCE_C_REGEX, 63135, L"Regex", L"fore:#006633; back:#FFF1A8", L"" },
+                      { SCE_C_REGEX, 63135, L"Regex", L"fore:#006633", L"" },
                       { SCE_C_NUMBER, 63130, L"Number", L"fore:#FF0000", L"" },
                       { SCE_C_OPERATOR, 63132, L"Operator", L"fore:#B000B0", L"" },
                       //{ SCE_C_UUID, L"UUID", L"", L"" },
@@ -694,24 +694,24 @@ EDITLEXER lexPL = { SCLEX_PERL, 63014, L"Perl Script", L"pl; pm; cgi; pod", L"",
                     { SCE_PL_ARRAY, 63216, L"Array @var", L"fore:#003CE6", L"" },
                     { SCE_PL_HASH, 63217, L"Hash %var", L"fore:#B000B0", L"" },
                     { SCE_PL_SYMBOLTABLE, 63218, L"Symbol table *var", L"fore:#3A6EA5", L"" },
-                    { SCE_PL_REGEX, 63219, L"Regex /re/ or m{re}", L"fore:#006633; back:#FFF1A8", L"" },
-                    { SCE_PL_REGSUBST, 63220, L"Substitution s/re/ore/", L"fore:#006633; back:#FFF1A8", L"" },
-                    { SCE_PL_BACKTICKS, 63221, L"Back ticks", L"fore:#E24000; back:#FFF1A8", L"" },
+                    { SCE_PL_REGEX, 63219, L"Regex /re/ or m{re}", L"fore:#006633", L"" },
+                    { SCE_PL_REGSUBST, 63220, L"Substitution s/re/ore/", L"fore:#006633", L"" },
+                    { SCE_PL_BACKTICKS, 63221, L"Back ticks", L"fore:#E24000", L"" },
                     { SCE_PL_HERE_DELIM, 63223, L"Here-doc (delimiter)", L"fore:#648000", L"" },
                     { SCE_PL_HERE_Q, 63224, L"Here-doc (single quoted, q)", L"fore:#648000", L"" },
                     { SCE_PL_HERE_QQ, 63225, L"Here-doc (double quoted, qq)", L"fore:#648000", L"" },
-                    { SCE_PL_HERE_QX, 63226, L"Here-doc (back ticks, qx)", L"fore:#E24000; back:#FFF1A8", L"" },
+                    { SCE_PL_HERE_QX, 63226, L"Here-doc (back ticks, qx)", L"fore:#E24000", L"" },
                     { SCE_PL_STRING_Q, 63227, L"Single quoted string (generic, q)", L"fore:#008000", L"" },
                     { SCE_PL_STRING_QQ, 63228, L"Double quoted string (qq)", L"fore:#008000", L"" },
-                    { SCE_PL_STRING_QX, 63229, L"Back ticks (qx)", L"fore:#E24000; back:#FFF1A8", L"" },
-                    { SCE_PL_STRING_QR, 63230, L"Regex (qr)", L"fore:#006633; back:#FFF1A8", L"" },
+                    { SCE_PL_STRING_QX, 63229, L"Back ticks (qx)", L"fore:#E24000", L"" },
+                    { SCE_PL_STRING_QR, 63230, L"Regex (qr)", L"fore:#006633", L"" },
                     { SCE_PL_STRING_QW, 63231, L"Array (qw)", L"fore:#003CE6", L"" },
-                    { SCE_PL_SUB_PROTOTYPE, 63253, L"Prototype", L"fore:#800080; back:#FFE2FF", L"" },
-                    { SCE_PL_FORMAT_IDENT, 63254, L"Format identifier", L"bold; fore:#648000; back:#FFF1A8", L"" },
-                    { SCE_PL_FORMAT, 63255, L"Format body", L"fore:#648000; back:#FFF1A8", L"" },
-                    { SCE_PL_POD, 63213, L"POD (common)", L"fore:#A46000; back:#FFFFC0; eolfilled", L"" },
-                    { SCE_PL_POD_VERB, 63214, L"POD (verbatim)", L"fore:#A46000; back:#FFFFC0; eolfilled", L"" },
-                    { SCE_PL_DATASECTION, 63222, L"Data section", L"fore:#A46000; back:#FFFFC0; eolfilled", L"" },
+                    { SCE_PL_SUB_PROTOTYPE, 63253, L"Prototype", L"fore:#800080", L"" },
+                    { SCE_PL_FORMAT_IDENT, 63254, L"Format identifier", L"bold; fore:#648000", L"" },
+                    { SCE_PL_FORMAT, 63255, L"Format body", L"fore:#648000", L"" },
+                    { SCE_PL_POD, 63213, L"POD (common)", L"fore:#A46000", L"" },
+                    { SCE_PL_POD_VERB, 63214, L"POD (verbatim)", L"fore:#A46000", L"" },
+                    { SCE_PL_DATASECTION, 63222, L"Data section", L"fore:#A46000", L"" },
                     { SCE_PL_ERROR, 63252, L"Parsing error", L"fore:#C80000; back:#FFFF80", L"" },
                     //{ SCE_PL_PUNCTUATION, L"Symbols / punctuation (not used)", L"", L"" },
                     //{ SCE_PL_PREPROCESSOR, L"Preprocessor (not used)", L"", L"" },
@@ -747,10 +747,10 @@ EDITLEXER lexBAT = { SCLEX_BATCH, 63016, L"Batch Files", L"bat; cmd", L"", &KeyW
                      //{ SCE_BAT_DEFAULT, L"Default", L"", L"" },
                      { SCE_BAT_COMMENT, 63127, L"Comment", L"fore:#008000", L"" },
                      { SCE_BAT_WORD, 63128, L"Keyword", L"bold; fore:#0A246A", L"" },
-                     { SCE_BAT_IDENTIFIER, 63129, L"Identifier", L"fore:#003CE6; back:#FFF1A8", L"" },
+                     { SCE_BAT_IDENTIFIER, 63129, L"Identifier", L"fore:#0070C1", L"" },
                      { SCE_BAT_OPERATOR, 63132, L"Operator", L"", L"" },
                      { MULTI_STYLE(SCE_BAT_COMMAND,SCE_BAT_HIDE,0,0), 63236, L"Command", L"bold", L"" },
-                     { SCE_BAT_LABEL, 63235, L"Label", L"fore:#C80000; back:#F4F4F4; eolfilled", L"" },
+                     { SCE_BAT_LABEL, 63235, L"Label", L"fore:#C80000", L"" },
                      { -1, 00000, L"", L"", L"" } } };
 
 
@@ -802,9 +802,9 @@ EDITLEXER lexSQL = { SCLEX_SQL, 63018, L"SQL Query", L"sql", L"", &KeyWords_SQL,
                      //{ SCE_SQL_DEFAULT, L"Default", L"", L"" },
                      { SCE_SQL_COMMENT, 63127, L"Comment", L"fore:#505050", L"" },
                      { SCE_SQL_WORD, 63128, L"Keyword", L"bold; fore:#800080", L"" },
-                     { MULTI_STYLE(SCE_SQL_STRING,SCE_SQL_CHARACTER,0,0), 63131, L"String", L"fore:#008000; back:#FFF1A8", L"" },
+                     { MULTI_STYLE(SCE_SQL_STRING,SCE_SQL_CHARACTER,0,0), 63131, L"String", L"fore:#008000", L"" },
                      { SCE_SQL_IDENTIFIER, 63129, L"Identifier", L"fore:#800080", L"" },
-                     { SCE_SQL_QUOTEDIDENTIFIER, 63243, L"Quoted Identifier", L"fore:#800080; back:#FFCCFF", L"" },
+                     { SCE_SQL_QUOTEDIDENTIFIER, 63243, L"Quoted Identifier", L"fore:#800080", L"" },
                      { SCE_SQL_NUMBER, 63130, L"Number", L"fore:#FF0000", L"" },
                      { SCE_SQL_OPERATOR, 63132, L"Operator", L"bold; fore:#800080", L"" },
                      { -1, 00000, L"", L"", L"" } } };
@@ -964,7 +964,7 @@ EDITLEXER lexPS = { SCLEX_POWERSHELL, 63021, L"PowerShell Script", L"ps1; psd1; 
                     { SCE_POWERSHELL_NUMBER, 63130, L"Number", L"fore:#FF0000", L"" },
                     { SCE_POWERSHELL_OPERATOR, 63132, L"Operator", L"bold", L"" },
                     { SCE_POWERSHELL_VARIABLE, 63249, L"Variable", L"fore:#0A246A", L"" },
-                    { MULTI_STYLE(SCE_POWERSHELL_CMDLET,SCE_POWERSHELL_FUNCTION,0,0), 63250, L"Cmdlet", L"fore:#804000; back:#FFF1A8", L"" },
+                    { MULTI_STYLE(SCE_POWERSHELL_CMDLET,SCE_POWERSHELL_FUNCTION,0,0), 63250, L"Cmdlet", L"fore:#804000", L"" },
                     { SCE_POWERSHELL_ALIAS, 63251, L"Alias", L"bold; fore:#0A246A", L"" },
                     { -1, 00000, L"", L"", L"" } } };
 
@@ -994,14 +994,14 @@ EDITLEXER lexMD = { SCLEX_MARKDOWN, 63023, L"Markdown", L"md; markdown", L"", &K
                     { SCE_MARKDOWN_STRONG2, 63252, L"Strong 2", L"bold", L"" },
                     { SCE_MARKDOWN_EM1, 63253, L"Emphasis", L"italic", L"" },
                     { SCE_MARKDOWN_EM2, 63253, L"Emphasis 2", L"italic", L"" },
-                    { SCE_MARKDOWN_HEADER1, 63254, L"Header 1", L"bold; fore:#1F3C88; back:#F2F6FF", L"" },
+                    { SCE_MARKDOWN_HEADER1, 63254, L"Header 1", L"bold; fore:#1F3C88", L"" },
                     { SCE_MARKDOWN_HEADER2, 63255, L"Header 2", L"bold; fore:#1F3C88", L"" },
                     { SCE_MARKDOWN_HEADER3, 63256, L"Header 3", L"bold; fore:#274B9F", L"" },
                     { SCE_MARKDOWN_HEADER4, 63257, L"Header 4", L"bold; fore:#31599F", L"" },
                     { SCE_MARKDOWN_HEADER5, 63258, L"Header 5", L"bold; fore:#3C67A8", L"" },
                     { SCE_MARKDOWN_HEADER6, 63259, L"Header 6", L"bold; fore:#4A75B0", L"" },
-                    { MULTI_STYLE(SCE_MARKDOWN_PRECHAR,SCE_MARKDOWN_CODE,SCE_MARKDOWN_CODE2,0), 63260, L"Code Block", L"fore:#333333; back:#EEEEEE", L"" },
-                    { SCE_MARKDOWN_CODEBK, 63261, L"Code Inline", L"fore:#A31515; back:#F7F7F7", L"" },
+                    { MULTI_STYLE(SCE_MARKDOWN_PRECHAR,SCE_MARKDOWN_CODE,SCE_MARKDOWN_CODE2,0), 63260, L"Code Block", L"fore:#333333", L"" },
+                    { SCE_MARKDOWN_CODEBK, 63261, L"Code Inline", L"fore:#A31515", L"" },
                     { SCE_MARKDOWN_ULIST_ITEM, 63262, L"List Item", L"bold; fore:#8250DF", L"" },
                     { SCE_MARKDOWN_OLIST_ITEM, 63262, L"Ordered List", L"bold; fore:#8250DF", L"" },
                     { SCE_MARKDOWN_BLOCKQUOTE, 63263, L"Blockquote", L"fore:#008080", L"" },
@@ -1023,7 +1023,7 @@ EDITLEXER lexYAML = { SCLEX_YAML, 63024, L"YAML", L"yaml; yml; yamllint", L"", &
                       { SCE_YAML_NUMBER, 63130, L"Number", L"fore:#FF0000", L"" },
                       { SCE_YAML_REFERENCE, 63131, L"Anchor/Alias", L"fore:#008080", L"" },
                       { SCE_YAML_DOCUMENT, 63132, L"Document", L"bold; fore:#808080", L"" },
-                      { SCE_YAML_TEXT, 63133, L"Block Scalar", L"fore:#4B4B4B; back:#F5F5F5", L"" },
+                      { SCE_YAML_TEXT, 63133, L"Block Scalar", L"fore:#4B4B4B", L"" },
                       { SCE_YAML_OPERATOR, 63134, L"Operator", L"fore:#B000B0", L"" },
                       { SCE_YAML_ERROR, 63135, L"Error", L"fore:#FF0000; back:#FFFFC0", L"" },
                       { -1, 00000, L"", L"", L"" } } };
@@ -1037,7 +1037,7 @@ KEYWORDLIST KeyWords_LOG = {
 EDITLEXER lexLOG = { SCLEX_LOG, 63028, L"Log", L"log; logfile", L"", &KeyWords_LOG, {
                       { STYLE_DEFAULT, 63269, L"Default", L"", L"" },
                       { SCE_LOG_DATE, 63270, L"Date/Time", L"fore:#6A6A6A", L"" },
-                      { SCE_LOG_LEVEL_FATAL, 63271, L"Level: Fatal", L"bold; fore:#FFFFFF; back:#B00020", L"" },
+                      { SCE_LOG_LEVEL_FATAL, 63271, L"Level: Fatal", L"bold; fore:#B00020", L"" },
                       { SCE_LOG_LEVEL_ERROR, 63272, L"Level: Error", L"bold; fore:#E00000", L"" },
                       { SCE_LOG_LEVEL_WARN, 63273, L"Level: Warning", L"bold; fore:#E68A00", L"" },
                       { SCE_LOG_LEVEL_INFO, 63274, L"Level: Info", L"fore:#007A33", L"" },
@@ -1069,7 +1069,7 @@ EDITLEXER lexSH = { SCLEX_BASH, 63025, L"Shell Script", L"sh; bash; zsh; ksh; cs
                     { SCE_SH_SCALAR, 63266, L"Variable", L"fore:#0A246A", L"" },
                     { MULTI_STYLE(SCE_SH_PARAM,SCE_SH_HERE_DELIM,0,0), 63267, L"Parameter", L"fore:#804000", L"" },
                     { SCE_SH_BACKTICKS, 63268, L"Backticks", L"fore:#008080", L"" },
-                    { SCE_SH_HERE_Q, 63133, L"Here Document", L"fore:#4B4B4B; back:#F5F5F5", L"" },
+                    { SCE_SH_HERE_Q, 63133, L"Here Document", L"fore:#4B4B4B", L"" },
                     { SCE_SH_ERROR, 63135, L"Error", L"fore:#FF0000; back:#FFFFC0", L"" },
                     { -1, 00000, L"", L"", L"" } } };
 
@@ -1192,6 +1192,7 @@ static void Style_MigrateStaleColors(void)
     { L"Log", L"Key", L"fore:#0A246A" },
     { L"Log", L"Thread/Context", L"fore:#3F5F9F" },
     { L"Configuration Files", L"Section", L"bold; fore:#000000; back:#FFD24D; eolfilled" },
+    { L"Log", L"Level: Fatal", L"bold; fore:#FFFFFF; back:#B00020" },
   };
   int iLexer;
   if (!lstrlen(szIniFile))
@@ -1512,6 +1513,32 @@ BOOL Style_Export(HWND hwnd)
 //
 //  Style_SetLexer()
 //
+//=============================================================================
+//
+//  Style_KeepsSyntaxBackground()
+//
+//  P2: syntax styles are foreground-only, except the approved Diagnostic styles
+//  and the Diff line-level document semantics, which keep their background.
+//
+static BOOL Style_KeepsSyntaxBackground(PEDITLEXER pLex,int iStyle)
+{
+  if (pLex == &lexHTML)
+    return iStyle == SCE_H_TAGUNKNOWN || iStyle == SCE_H_ATTRIBUTEUNKNOWN;
+  if (pLex == &lexCSS)
+    return iStyle == SCE_CSS_UNKNOWN_PSEUDOCLASS || iStyle == SCE_CSS_UNKNOWN_IDENTIFIER;
+  if (pLex == &lexPL)
+    return iStyle == SCE_PL_ERROR;
+  if (pLex == &lexYAML)
+    return iStyle == SCE_YAML_ERROR;
+  if (pLex == &lexSH)
+    return iStyle == SCE_SH_ERROR;
+  if (pLex == &lexDIFF)
+    return iStyle == SCE_DIFF_HEADER || iStyle == SCE_DIFF_ADDED ||
+           iStyle == SCE_DIFF_DELETED || iStyle == SCE_DIFF_CHANGED;
+  return FALSE;
+}
+
+
 void Style_SetLexer(HWND hwnd,PEDITLEXER pLexNew)
 {
   int i;
@@ -1524,6 +1551,11 @@ void Style_SetLexer(HWND hwnd,PEDITLEXER pLexNew)
 
   // Select default if NULL is specified
   if (!pLexNew)
+    pLexNew = pLexArray[iDefaultLexer];
+
+  /* P3: plain text mode never runs a lexer, even if the extension, a file
+     variable or the user picks one. */
+  if (bPlainTextMode)
     pLexNew = pLexArray[iDefaultLexer];
 
   // Lexer
@@ -1577,7 +1609,7 @@ void Style_SetLexer(HWND hwnd,PEDITLEXER pLexNew)
     SendMessage(hwnd,SCI_STYLESETBACK,STYLE_DEFAULT,(LPARAM)GetSysColor(COLOR_WINDOW));       // default window color
 
   if (pLexNew->iLexer != SCLEX_NULL)
-    Style_SetStyles(hwnd,pLexNew->Styles[0].iStyle,pLexNew->Styles[0].szValue); // lexer default
+    Style_SetStylesEx(hwnd,pLexNew->Styles[0].iStyle,pLexNew->Styles[0].szValue,FALSE); // lexer default
   SendMessage(hwnd,SCI_STYLECLEARALL,0,0);
 
   Style_SetStyles(hwnd,lexDefault.Styles[1+iIdx].iStyle,lexDefault.Styles[1+iIdx].szValue); // linenumber
@@ -1764,46 +1796,47 @@ void Style_SetLexer(HWND hwnd,PEDITLEXER pLexNew)
     while (pLexNew->Styles[i].iStyle != -1) {
 
       for (j = 0; j < 4 && (pLexNew->Styles[i].iStyle8[j] != 0 || j == 0); ++j)
-        Style_SetStyles(hwnd,pLexNew->Styles[i].iStyle8[j],pLexNew->Styles[i].szValue);
+        Style_SetStylesEx(hwnd,pLexNew->Styles[i].iStyle8[j],pLexNew->Styles[i].szValue,
+          Style_KeepsSyntaxBackground(pLexNew,pLexNew->Styles[i].iStyle8[j]));
 
       if (pLexNew->iLexer == SCLEX_HTML && pLexNew->Styles[i].iStyle8[0] == SCE_HPHP_DEFAULT) {
         int iRelated[] = { SCE_HPHP_COMMENT, SCE_HPHP_COMMENTLINE, SCE_HPHP_WORD, SCE_HPHP_HSTRING, SCE_HPHP_SIMPLESTRING, SCE_HPHP_NUMBER,
                            SCE_HPHP_OPERATOR, SCE_HPHP_VARIABLE, SCE_HPHP_HSTRING_VARIABLE, SCE_HPHP_COMPLEX_VARIABLE };
         for (j = 0; j < COUNTOF(iRelated); j++)
-          Style_SetStyles(hwnd,iRelated[j],pLexNew->Styles[i].szValue);
+          Style_SetStylesEx(hwnd,iRelated[j],pLexNew->Styles[i].szValue,FALSE);
       }
 
       if (pLexNew->iLexer == SCLEX_HTML && pLexNew->Styles[i].iStyle8[0] == SCE_HJ_DEFAULT) {
         int iRelated[] = { SCE_HJ_COMMENT, SCE_HJ_COMMENTLINE, SCE_HJ_COMMENTDOC, SCE_HJ_KEYWORD, SCE_HJ_WORD, SCE_HJ_DOUBLESTRING,
                            SCE_HJ_SINGLESTRING, SCE_HJ_STRINGEOL, SCE_HJ_REGEX, SCE_HJ_NUMBER, SCE_HJ_SYMBOLS };
         for (j = 0; j < COUNTOF(iRelated); j++)
-          Style_SetStyles(hwnd,iRelated[j],pLexNew->Styles[i].szValue);
+          Style_SetStylesEx(hwnd,iRelated[j],pLexNew->Styles[i].szValue,FALSE);
       }
 
       if (pLexNew->iLexer == SCLEX_HTML && pLexNew->Styles[i].iStyle8[0] == SCE_HJA_DEFAULT) {
         int iRelated[] = { SCE_HJA_COMMENT, SCE_HJA_COMMENTLINE, SCE_HJA_COMMENTDOC, SCE_HJA_KEYWORD, SCE_HJA_WORD, SCE_HJA_DOUBLESTRING,
                            SCE_HJA_SINGLESTRING, SCE_HJA_STRINGEOL, SCE_HJA_REGEX, SCE_HJA_NUMBER, SCE_HJA_SYMBOLS };
         for (j = 0; j < COUNTOF(iRelated); j++)
-          Style_SetStyles(hwnd,iRelated[j],pLexNew->Styles[i].szValue);
+          Style_SetStylesEx(hwnd,iRelated[j],pLexNew->Styles[i].szValue,FALSE);
       }
 
       if (pLexNew->iLexer == SCLEX_HTML && pLexNew->Styles[i].iStyle8[0] == SCE_HB_DEFAULT) {
         int iRelated[] = { SCE_HB_COMMENTLINE, SCE_HB_WORD, SCE_HB_IDENTIFIER, SCE_HB_STRING, SCE_HB_STRINGEOL, SCE_HB_NUMBER };
         for (j = 0; j < COUNTOF(iRelated); j++)
-          Style_SetStyles(hwnd,iRelated[j],pLexNew->Styles[i].szValue);
+          Style_SetStylesEx(hwnd,iRelated[j],pLexNew->Styles[i].szValue,FALSE);
       }
 
       if (pLexNew->iLexer == SCLEX_HTML && pLexNew->Styles[i].iStyle8[0] == SCE_HBA_DEFAULT) {
         int iRelated[] = { SCE_HBA_COMMENTLINE, SCE_HBA_WORD, SCE_HBA_IDENTIFIER, SCE_HBA_STRING, SCE_HBA_STRINGEOL, SCE_HBA_NUMBER };
         for (j = 0; j < COUNTOF(iRelated); j++)
-          Style_SetStyles(hwnd,iRelated[j],pLexNew->Styles[i].szValue);
+          Style_SetStylesEx(hwnd,iRelated[j],pLexNew->Styles[i].szValue,FALSE);
       }
 
       if ((pLexNew->iLexer == SCLEX_HTML || pLexNew->iLexer == SCLEX_XML) && pLexNew->Styles[i].iStyle8[0] == SCE_H_SGML_DEFAULT) {
         int iRelated[] = { SCE_H_SGML_COMMAND, SCE_H_SGML_1ST_PARAM, SCE_H_SGML_DOUBLESTRING, SCE_H_SGML_SIMPLESTRING, SCE_H_SGML_ERROR,
                            SCE_H_SGML_SPECIAL, SCE_H_SGML_ENTITY, SCE_H_SGML_COMMENT, SCE_H_SGML_1ST_PARAM_COMMENT, SCE_H_SGML_BLOCK_DEFAULT };
         for (j = 0; j < COUNTOF(iRelated); j++)
-          Style_SetStyles(hwnd,iRelated[j],pLexNew->Styles[i].szValue);
+          Style_SetStylesEx(hwnd,iRelated[j],pLexNew->Styles[i].szValue,FALSE);
       }
 
       if ((pLexNew->iLexer == SCLEX_HTML || pLexNew->iLexer == SCLEX_XML) && pLexNew->Styles[i].iStyle8[0] == SCE_H_CDATA) {
@@ -1814,7 +1847,7 @@ void Style_SetLexer(HWND hwnd,PEDITLEXER pLexNew)
                            SCE_HPA_TRIPLE, SCE_HPA_TRIPLEDOUBLE, SCE_HPA_CLASSNAME, SCE_HPA_DEFNAME, SCE_HPA_OPERATOR,
                            SCE_HPA_IDENTIFIER };
         for (j = 0; j < COUNTOF(iRelated); j++)
-          Style_SetStyles(hwnd,iRelated[j],pLexNew->Styles[i].szValue);
+          Style_SetStylesEx(hwnd,iRelated[j],pLexNew->Styles[i].szValue,FALSE);
       }
 
       if (pLexNew->iLexer == SCLEX_XML && pLexNew->Styles[i].iStyle8[0] == SCE_H_CDATA) {
@@ -1836,25 +1869,25 @@ void Style_SetLexer(HWND hwnd,PEDITLEXER pLexNew)
                            SCE_HPA_STRING, SCE_HPA_CHARACTER, SCE_HPA_WORD, SCE_HPA_TRIPLE, SCE_HPA_TRIPLEDOUBLE,
                            SCE_HPA_CLASSNAME, SCE_HPA_DEFNAME, SCE_HPA_OPERATOR, SCE_HPA_IDENTIFIER };
         for (j = 0; j < COUNTOF(iRelated); j++)
-          Style_SetStyles(hwnd,iRelated[j],pLexNew->Styles[i].szValue);
+          Style_SetStylesEx(hwnd,iRelated[j],pLexNew->Styles[i].szValue,FALSE);
       }
 
       if (pLexNew->iLexer == SCLEX_CPP && pLexNew->Styles[i].iStyle8[0] == SCE_C_COMMENT) {
         int iRelated[] = { SCE_C_COMMENTLINE, SCE_C_COMMENTDOC, SCE_C_COMMENTLINEDOC, SCE_C_COMMENTDOCKEYWORD, SCE_C_COMMENTDOCKEYWORDERROR };
         for (j = 0; j < COUNTOF(iRelated); j++)
-          Style_SetStyles(hwnd,iRelated[j],pLexNew->Styles[i].szValue);
+          Style_SetStylesEx(hwnd,iRelated[j],pLexNew->Styles[i].szValue,FALSE);
       }
 
       if (pLexNew -> iLexer == SCLEX_SQL && pLexNew->Styles[i].iStyle8[0] == SCE_SQL_COMMENT) {
         int iRelated[] = { SCE_SQL_COMMENTLINE, SCE_SQL_COMMENTDOC, SCE_SQL_COMMENTLINEDOC, SCE_SQL_COMMENTDOCKEYWORD, SCE_SQL_COMMENTDOCKEYWORDERROR };
         for (j = 0; j < COUNTOF(iRelated); j++)
-          Style_SetStyles(hwnd,iRelated[j],pLexNew->Styles[i].szValue);
+          Style_SetStylesEx(hwnd,iRelated[j],pLexNew->Styles[i].szValue,FALSE);
       }
       i++;
     }
   }
 
-  SendMessage(hwnd,SCI_COLOURISE,0,(LPARAM)-1);
+  EditColouriseDocument(hwnd);
 
   // Save current lexer
   pLexCurrent = pLexNew;
@@ -2788,9 +2821,13 @@ BOOL Style_SelectColor(HWND hwnd,BOOL bFore,LPWSTR lpszStyle,int cchStyle)
 
 //=============================================================================
 //
-//  Style_SetStyles()
+//  Style_SetStylesEx()
 //
-void Style_SetStyles(HWND hwnd,int iStyle,LPCWSTR lpszStyle)
+//  bAllowBack = FALSE for syntax styles: P2 rule is "syntax highlighting only
+//  changes the foreground". Old ini sections and imported themes may still carry
+//  back: values; they are ignored here instead of rewriting user configuration.
+//
+void Style_SetStylesEx(HWND hwnd,int iStyle,LPCWSTR lpszStyle,BOOL bAllowBack)
 {
 
   WCHAR tch[256];
@@ -2813,8 +2850,8 @@ void Style_SetStyles(HWND hwnd,int iStyle,LPCWSTR lpszStyle)
   if (Style_StrGetColor(TRUE,lpszStyle,&iValue))
     SendMessage(hwnd,SCI_STYLESETFORE,iStyle,(LPARAM)iValue);
 
-  // Back
-  if (Style_StrGetColor(FALSE,lpszStyle,&iValue))
+  // Back (syntax styles must not set one)
+  if (bAllowBack && Style_StrGetColor(FALSE,lpszStyle,&iValue))
     SendMessage(hwnd,SCI_STYLESETBACK,iStyle,(LPARAM)iValue);
 
   // Bold
@@ -2849,6 +2886,11 @@ void Style_SetStyles(HWND hwnd,int iStyle,LPCWSTR lpszStyle)
   if (Style_StrGetCharSet(lpszStyle,&iValue))
     SendMessage(hwnd,SCI_STYLESETCHARACTERSET,iStyle,(LPARAM)iValue);
 
+}
+
+void Style_SetStyles(HWND hwnd,int iStyle,LPCWSTR lpszStyle)
+{
+  Style_SetStylesEx(hwnd,iStyle,lpszStyle,TRUE);
 }
 
 
@@ -3008,6 +3050,24 @@ void Style_AddLexerToListView(HWND hwnd,PEDITLEXER plex)
 
 //=============================================================================
 //
+//  Style_IsEditorStateStyle()
+//
+//  Styles declared in lexDefault are editor state (selection, current line,
+//  braces, margins, ...). Everything in the other lexer tables is syntax and
+//  must not offer a background colour.
+//
+static BOOL Style_IsEditorStateStyle(PEDITSTYLE ps)
+{
+  int i;
+  for (i = 0; lexDefault.Styles[i].iStyle != -1; i++)
+    if (ps == &lexDefault.Styles[i])
+      return TRUE;
+  return FALSE;
+}
+
+
+//=============================================================================
+//
 //  Style_ConfigDlgProc()
 //
 INT_PTR CALLBACK Style_ConfigDlgProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
@@ -3159,7 +3219,7 @@ INT_PTR CALLBACK Style_ConfigDlgProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lP
                   EnableWindow(GetDlgItem(hwnd,IDC_STYLEEDIT),TRUE);
                   EnableWindow(GetDlgItem(hwnd,IDC_STYLEFONT),TRUE);
                   EnableWindow(GetDlgItem(hwnd,IDC_STYLEFORE),TRUE);
-                  EnableWindow(GetDlgItem(hwnd,IDC_STYLEBACK),TRUE);
+                  EnableWindow(GetDlgItem(hwnd,IDC_STYLEBACK),Style_IsEditorStateStyle(pCurrentStyle));
                   EnableWindow(GetDlgItem(hwnd,IDC_STYLEDEFAULT),TRUE);
                   //EnableWindow(GetDlgItem(hwnd,IDC_STYLEBOLD),TRUE);
                   //EnableWindow(GetDlgItem(hwnd,IDC_STYLEITALIC),TRUE);

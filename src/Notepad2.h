@@ -79,6 +79,8 @@ typedef struct np2params {
 #define STATUS_EOLMODE   3
 #define STATUS_OVRMODE   4
 #define STATUS_LEXER     5
+#define STATUS_TEXTCOUNT 6
+#define STATUS_CHARINFO  7
 #define STATUS_HELP    255
 
 
@@ -88,6 +90,8 @@ typedef struct np2params {
 #define ID_RUNCMDTIMER  0xA003
 #define ID_RUNCMDDOMTIMER 0xA004
 #define ID_RUNCMDINTIMER  0xA005   /* 仅测试：延迟注入 stdin 输入 */
+#define ID_STATSTIMER     0xA006   /* 字数 / 换行符统计 / 不可见字符标记，防抖 */
+#define ID_EOLCLICKTIMER  0xA007   /* 状态栏换行符单击：等过双击间隔再处理 */
 #define WM_CHANGENOTIFY WM_USER+1
 //#define WM_CHANGENOTIFYCLEAR WM_USER+2
 
@@ -131,6 +135,9 @@ int  CreateIniFileEx(LPCWSTR);
 
 
 void UpdateStatusbar();
+void UpdateStatusCounts(BOOL);
+BOOL StatusEolIsMixed();
+void StatusEolClick();
 void UpdateToolbar();
 void UpdateLineNumberWidth();
 
@@ -147,9 +154,10 @@ void OutputToggle(BOOL bShow);
 
 /* exe 所在目录（Output 模块用作工作目录的最终回退值） */
 extern WCHAR g_wchWorkingDirectory[MAX_PATH];
+extern BOOL  bPlainTextMode;   /* P3: > 1 GiB document, no lexer/preview/outline */
 
 
-BOOL FileIO(BOOL,LPCWSTR,BOOL,int*,int*,BOOL*,BOOL*,BOOL*,BOOL);
+BOOL FileIO(BOOL,LPCWSTR,BOOL,int*,int*,BOOL*,BOOL*,BOOL*,BOOL,BOOL*,BOOL*);
 BOOL FileLoad(BOOL,BOOL,BOOL,BOOL,LPCWSTR);
 BOOL FileSave(BOOL,BOOL,BOOL,BOOL);
 BOOL OpenFileDlg(HWND,LPWSTR,int,LPCWSTR);

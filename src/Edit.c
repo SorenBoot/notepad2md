@@ -33,6 +33,10 @@
 #include "dialogs.h"
 #include "helpers.h"
 #include "resource.h"
+#include "TextCmd.h"
+#include "StatusInfo.h"
+#include "Encoding.h"
+#include "LoadGuard.h"
 
 
 extern HWND  hwndMain;
@@ -56,6 +60,7 @@ extern int iDefaultEOLMode;
 extern int iLineEndings[3];
 extern BOOL bFixLineEndings;
 extern BOOL bAutoStripBlanks;
+extern int  iLargeFileColouriseMB;   /* 0 = always style only the visible window */
 
 
 // Default Codepage and Character Set
@@ -187,6 +192,10 @@ NP2ENCODING mEncoding[] = {
   { NCP_8BIT|NCP_RECODE, 20936, "x-cp20936,xcp20936,",                                                            00000, L"" }, // Chinese Simplified (GB2312)
   { NCP_8BIT|NCP_RECODE, 52936, "hz-gb-2312,hzgb2312,hz,",                                                        00000, L"" }, // Chinese Simplified (HZ-GB2312) */
   { NCP_8BIT|NCP_RECODE, 54936, "gb18030,gb18030,",                                                               61072, L"" },
+  { NCP_UTF32|NCP_UTF32_BOM,                         12000, "",                                                   61073, L"" },
+  { NCP_UTF32|NCP_UTF32_BE|NCP_UTF32_BOM,            12001, "",                                                   61074, L"" },
+  { NCP_UTF32|NCP_RECODE,                            12000, "utf-32,utf32,utf-32le,utf32le,",                     61075, L"" },
+  { NCP_UTF32|NCP_UTF32_BE|NCP_RECODE,               12001, "utf-32be,utf32be,",                                  61076, L"" },
 /*{ NCP_8BIT|NCP_RECODE, 1361,  "johab,johab,",                                                                   00000, L"" }, // Korean (Johab)
   { NCP_8BIT|NCP_RECODE, 20932, "euc-jp,,",                                                                       00000, L"" }, // Japanese (JIS X 0208-1990 & 0212-1990)
   { NCP_8BIT|NCP_RECODE, 50220, "iso-2022-jp,iso2022jp,",                                                         00000, L"" }, // Japanese (JIS)
@@ -344,23 +353,41 @@ BOOL EditConvertText(HWND hwnd,UINT cpSource,UINT cpDest,BOOL bSetSavePoint)
 
   else {
     BOOL bDefaultCharUsed = FALSE;
+    SIZE_T cbBuf1 = (SIZE_T)length * 5 + 2;
+    SIZE_T cbBuf2 = (SIZE_T)length * 3 + 2;
 
-    pchText = GlobalAlloc(GPTR,length*5+2);
+    pchText = GlobalAlloc(GPTR,cbBuf1);
+    if (!pchText) {
+      MsgBox(MBWARN,IDS_ERR_CONVERT_MEMORY);
+      return(FALSE);
+    }
 
     tr.lpstrText = pchText;
     SendMessage(hwnd,SCI_GETTEXTRANGE,0,(LPARAM)&tr);
 
-    pwchText = GlobalAlloc(GPTR,length*3+2);
-    cbwText  = MultiByteToWideChar(cpSource,0,pchText,length,pwchText,length*3+2);
+    pwchText = GlobalAlloc(GPTR,cbBuf2);
+    if (!pwchText) {
+      GlobalFree(pchText);
+      MsgBox(MBWARN,IDS_ERR_CONVERT_MEMORY);
+      return(FALSE);
+    }
+    cbwText  = MultiByteToWideChar(cpSource,0,pchText,length,pwchText,
+                 (int)(cbBuf2 / sizeof(WCHAR)));
+    if (cbwText <= 0) {
+      GlobalFree(pchText);
+      GlobalFree(pwchText);
+      MsgBox(MBWARN,IDS_ERR_CONVERT_MEMORY);
+      return(FALSE);
+    }
 
     // Warn before silently replacing characters the target encoding cannot
     // represent (e.g. emoji when switching to a legacy 8-bit code page).
     cbText = WideCharToMultiByte(cpDest,WC_NO_BEST_FIT_CHARS,pwchText,cbwText,
-               pchText,length*5+2,NULL,&bDefaultCharUsed);
+               pchText,(int)cbBuf1,NULL,&bDefaultCharUsed);
     if (cbText == 0) {
       // probe not supported for this code page (UTF-8, UTF-7, GB18030, ...)
       bDefaultCharUsed = FALSE;
-      cbText = WideCharToMultiByte(cpDest,0,pwchText,cbwText,pchText,length*5+2,NULL,NULL);
+      cbText = WideCharToMultiByte(cpDest,0,pwchText,cbwText,pchText,(int)cbBuf1,NULL,NULL);
     }
     else if (bDefaultCharUsed) {
       if (InfoBox(MBOKCANCEL,L"MsgConv3",IDS_ERR_UNICODE2) != IDOK) {
@@ -369,7 +396,14 @@ BOOL EditConvertText(HWND hwnd,UINT cpSource,UINT cpDest,BOOL bSetSavePoint)
         return(FALSE);
       }
       // user accepted the loss: redo allowing best-fit mappings
-      cbText = WideCharToMultiByte(cpDest,0,pwchText,cbwText,pchText,length*5+2,NULL,NULL);
+      cbText = WideCharToMultiByte(cpDest,0,pwchText,cbwText,pchText,(int)cbBuf1,NULL,NULL);
+    }
+
+    if (cbText <= 0 || LG_DocTooLarge((ULONGLONG)cbText)) {
+      GlobalFree(pchText);
+      GlobalFree(pwchText);
+      MsgBox(MBWARN,IDS_ERR_CONVERT_MEMORY);
+      return(FALSE);
     }
 
     SendMessage(hwnd,SCI_CANCEL,0,0);
@@ -616,7 +650,7 @@ BOOL EditCopyAppend(HWND hwnd)
 //
 //  EditDetectEOLMode() - moved here to handle Unicode files correctly
 //
-int EditDetectEOLMode(HWND hwnd,char* lpData,DWORD cbData)
+int EditDetectEOLMode(HWND hwnd,char* lpData,SIZE_T cbData)
 {
   int iEOLMode = iLineEndings[iDefaultEOLMode];
   char *cp = (char*)lpData;
@@ -763,12 +797,85 @@ int CmpEncoding(const void *s1, const void *s2) {
   return StrCmp(((PENCODINGENTRY)s1)->wch,((PENCODINGENTRY)s2)->wch);
 }
 
-void Encoding_AddToListView(HWND hwnd,int idSel,int idGuessed,BOOL bRecodeOnly)
+// Most recently picked encodings, newest first; -1 = empty slot.
+int iRecentEncodings[ENC_RECENT_MAX] = { -1, -1, -1, -1, -1 };
+
+void Encoding_AddRecent(int id)
+{
+  int i, j;
+  if (!Encoding_IsValid(id))
+    return;
+  for (i = 0; i < ENC_RECENT_MAX - 1 && iRecentEncodings[i] != id; i++)
+    ;
+  for (j = i; j > 0; j--)
+    iRecentEncodings[j] = iRecentEncodings[j - 1];
+  iRecentEncodings[0] = id;
+}
+
+void Encoding_LoadRecent(LPCWSTR psz)
+{
+  int i, n = 0;
+  for (i = 0; i < ENC_RECENT_MAX; i++)
+    iRecentEncodings[i] = -1;
+  while (psz && *psz && n < ENC_RECENT_MAX) {
+    int v = StrToInt(psz);
+    if (Encoding_IsValid(v))
+      iRecentEncodings[n++] = v;
+    psz = StrChr(psz,L',');
+    if (psz)
+      psz++;
+  }
+}
+
+void Encoding_SaveRecent(LPWSTR psz,int cch)
 {
   int i;
+  *psz = 0;
+  for (i = 0; i < ENC_RECENT_MAX && iRecentEncodings[i] >= 0; i++) {
+    WCHAR t[16];
+    wsprintf(t,i ? L",%i" : L"%i",iRecentEncodings[i]);
+    StrCatN(psz,t,cch);
+  }
+}
+
+static void Encoding_ListLabel(int id,const WCHAR *wchRes,int idGuessed,WCHAR *wchBuf,int cch)
+{
+  const WCHAR *pwsz;
+  WCHAR *p;
+  if ((pwsz = StrChr(wchRes,L';')) != NULL) {
+    StrCpyN(wchBuf,CharNext(pwsz),cch);
+    if ((p = StrChr(wchBuf,L';')) != NULL)
+      *p = 0;
+  }
+  else
+    StrCpyN(wchBuf,wchRes,cch);
+
+  if (id == CPI_DEFAULT)
+    StrCatN(wchBuf,wchANSI,cch);
+  else if (id == CPI_OEM)
+    StrCatN(wchBuf,wchOEM,cch);
+
+  if (id == idGuessed) {
+    WCHAR wchGuess[64];
+    GetString(IDS_ENCODING_GUESSED,wchGuess,COUNTOF(wchGuess));
+    StrCatN(wchBuf,wchGuess,cch);
+  }
+}
+
+void Encoding_AddToListView(HWND hwnd,int idSel,int idGuessed,BOOL bRecodeOnly)
+{
+  Encoding_FillListView(hwnd,idSel,idGuessed,bRecodeOnly,NULL);
+}
+
+// pszFilter: case-insensitive substring; recent encodings are listed first
+// only when no filter is active.
+void Encoding_FillListView(HWND hwnd,int idSel,int idGuessed,BOOL bRecodeOnly,LPCWSTR pszFilter)
+{
+  int i, pass;
   int iSelItem = -1;
   LVITEM lvi;
-  WCHAR wchBuf[256];
+  WCHAR wchBuf[256], wchRecent[16];
+  BOOL bFilter = pszFilter && *pszFilter;
 
   PENCODINGENTRY pEE = LocalAlloc(LPTR,COUNTOF(mEncoding) * sizeof(ENCODINGENTRY));
   for (i = 0; i < COUNTOF(mEncoding); i++) {
@@ -776,39 +883,58 @@ void Encoding_AddToListView(HWND hwnd,int idSel,int idGuessed,BOOL bRecodeOnly)
     GetString(mEncoding[i].idsName,pEE[i].wch,COUNTOF(pEE[i].wch));
   }
   qsort(pEE,COUNTOF(mEncoding),sizeof(ENCODINGENTRY),CmpEncoding);
+  GetString(IDS_ENCODING_RECENT,wchRecent,COUNTOF(wchRecent));
+
+  SendMessage(hwnd,WM_SETREDRAW,FALSE,0);
+  ListView_DeleteAllItems(hwnd);
 
   ZeroMemory(&lvi,sizeof(LVITEM));
   lvi.mask = LVIF_PARAM | LVIF_TEXT | LVIF_IMAGE;
   lvi.pszText = wchBuf;
 
-  for (i = 0; i < COUNTOF(mEncoding); i++) {
+  for (pass = bFilter ? 1 : 0; pass < 2; pass++) {
+    int n = (pass == 0) ? ENC_RECENT_MAX : COUNTOF(mEncoding);
+    for (i = 0; i < n; i++) {
 
-    int id = pEE[i].id;
-    if (!bRecodeOnly || (mEncoding[id].uFlags & NCP_RECODE)) {
-
+      int id;
       CPINFO cpi;
-      WCHAR *pwsz;
+      const WCHAR *wchRes = NULL;
 
-      lvi.iItem = ListView_GetItemCount(hwnd);
+      if (pass == 0) {
+        int k;
+        id = iRecentEncodings[i];
+        if (id < 0)
+          break;
+        for (k = 0; k < COUNTOF(mEncoding); k++)
+          if (pEE[k].id == id) { wchRes = pEE[k].wch; break; }
+        if (!wchRes)
+          continue;
+      }
+      else {
+        id = pEE[i].id;
+        wchRes = pEE[i].wch;
+      }
+      if (bRecodeOnly && !(mEncoding[id].uFlags & NCP_RECODE))
+        continue;
 
-      if (pwsz = StrChr(pEE[i].wch,L';')) {
-        StrCpyN(wchBuf,CharNext(pwsz),COUNTOF(wchBuf));
-        if (pwsz = StrChr(wchBuf,L';'))
-          *pwsz = 0;
+      if (pass == 0) {
+        WCHAR wchLabel[240];
+        Encoding_ListLabel(id,wchRes,idGuessed,wchLabel,COUNTOF(wchLabel));
+        StrCpyN(wchBuf,wchRecent,COUNTOF(wchBuf));
+        StrCatN(wchBuf,wchLabel,COUNTOF(wchBuf));
       }
       else
-        StrCpyN(wchBuf,pEE[i].wch,COUNTOF(wchBuf));
+        Encoding_ListLabel(id,wchRes,idGuessed,wchBuf,COUNTOF(wchBuf));
 
-      if (id == CPI_DEFAULT)
-        StrCatN(wchBuf,wchANSI,COUNTOF(wchBuf));
-      else if (id == CPI_OEM)
-        StrCatN(wchBuf,wchOEM,COUNTOF(wchBuf));
-
-      if (id == idGuessed) {
-        WCHAR wchGuess[64];
-        GetString(IDS_ENCODING_GUESSED,wchGuess,COUNTOF(wchGuess));
-        StrCatN(wchBuf,wchGuess,COUNTOF(wchBuf));
+      if (bFilter && !StrStrI(wchBuf,pszFilter) && !StrStrI(wchRes,pszFilter)) {
+        // also match the bare code page number, e.g. "936"
+        WCHAR wchCp[16];
+        wsprintf(wchCp,L"%u",mEncoding[id].uCodePage);
+        if (!mEncoding[id].uCodePage || StrCmp(wchCp,pszFilter) != 0)
+          continue;
       }
+
+      lvi.iItem = ListView_GetItemCount(hwnd);
 
       if ((mEncoding[id].uFlags & NCP_INTERNAL) ||
           (IsValidCodePage(mEncoding[id].uCodePage) &&
@@ -820,12 +946,17 @@ void Encoding_AddToListView(HWND hwnd,int idSel,int idGuessed,BOOL bRecodeOnly)
       lvi.lParam = (LPARAM)id;
       ListView_InsertItem(hwnd,&lvi);
 
-      if (idSel == id)
+      if (idSel == id && iSelItem == -1)
         iSelItem = lvi.iItem;
     }
   }
 
   LocalFree(pEE);
+  SendMessage(hwnd,WM_SETREDRAW,TRUE,0);
+  InvalidateRect(hwnd,NULL,TRUE);
+
+  if (bFilter && iSelItem == -1 && ListView_GetItemCount(hwnd) > 0)
+    iSelItem = 0;
 
   if (iSelItem != -1) {
     ListView_SetItemState(hwnd,iSelItem,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
@@ -1409,6 +1540,368 @@ static INT UTF8_mbslen(LPCSTR source, INT byte_length)
 
 //=============================================================================
 //
+//  Load-time detection via Enc_Detect (Settings: SmartEncodingDetect)
+//
+BOOL bSmartEncodingDetect = TRUE;
+int  iEncDetectConfidence = 100;   // < 100 only for a guessed legacy code page
+
+#define SMART_FALLBACK 0
+#define SMART_LOADED   1
+#define SMART_CANCEL   2
+
+int Encoding_FindUtf32(BOOL bBE,BOOL bBOM)
+{
+  int i;
+  for (i = 0; i < COUNTOF(mEncoding); i++) {
+    UINT f = mEncoding[i].uFlags;
+    if ((f & NCP_UTF32) && !!(f & NCP_UTF32_BE) == !!bBE && !!(f & NCP_UTF32_BOM) == !!bBOM)
+      return i;
+  }
+  return CPI_UTF8;
+}
+
+static int Encoding_FindCodePage(UINT cp)
+{
+  int i;
+  for (i = CPI_UTF7 + 1; i < COUNTOF(mEncoding); i++)
+    if (mEncoding[i].uCodePage == cp && (mEncoding[i].uFlags & NCP_8BIT) && Encoding_IsValid(i))
+      return i;
+  return -1;
+}
+
+// UTF-32 bytes -> UTF-8 (caller frees with GlobalFree). Invalid units become U+FFFD.
+// The output buffer grows as needed; it never allocates more than the editor can
+// represent. A NULL result means *piReason == 1 (out of memory) or 2 (too large).
+static char* Utf32ToUtf8(const BYTE *p,SIZE_T cb,BOOL bBE,SIZE_T *pcbOut,int *piReason)
+{
+  SIZE_T n = cb / 4, i, o = 0, cap = 64 * 1024;
+  char *out;
+
+  *piReason = 0;
+  *pcbOut = 0;
+
+  out = GlobalAlloc(GPTR,cap);
+  if (!out) {
+    *piReason = 1;   /* out of memory */
+    return NULL;
+  }
+
+  for (i = 0; i < n; i++, p += 4) {
+    UINT c = bBE ? ((UINT)p[0] << 24 | (UINT)p[1] << 16 | (UINT)p[2] << 8 | p[3])
+                 : ((UINT)p[3] << 24 | (UINT)p[2] << 16 | (UINT)p[1] << 8 | p[0]);
+    if (c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF))
+      c = 0xFFFD;
+
+    if (o + 4 > cap) {
+      SIZE_T newCap = cap * 2;
+      char *grown;
+      if (newCap > LG_EDITOR_MAX_DOC + 4)
+        newCap = (SIZE_T)LG_EDITOR_MAX_DOC + 4;
+      if (newCap <= cap) {
+        GlobalFree(out);
+        *piReason = 2;   /* exceeds the editor's text limit */
+        return NULL;
+      }
+      grown = GlobalReAlloc(out,newCap,GPTR);
+      if (!grown) {
+        GlobalFree(out);
+        *piReason = 1;
+        return NULL;
+      }
+      out = grown;
+      cap = newCap;
+    }
+
+    if (c < 0x80)
+      out[o++] = (char)c;
+    else if (c < 0x800) {
+      out[o++] = (char)(0xC0 | (c >> 6));
+      out[o++] = (char)(0x80 | (c & 0x3F));
+    }
+    else if (c < 0x10000) {
+      out[o++] = (char)(0xE0 | (c >> 12));
+      out[o++] = (char)(0x80 | ((c >> 6) & 0x3F));
+      out[o++] = (char)(0x80 | (c & 0x3F));
+    }
+    else {
+      out[o++] = (char)(0xF0 | (c >> 18));
+      out[o++] = (char)(0x80 | ((c >> 12) & 0x3F));
+      out[o++] = (char)(0x80 | ((c >> 6) & 0x3F));
+      out[o++] = (char)(0x80 | (c & 0x3F));
+    }
+  }
+  *pcbOut = o;
+  return out;
+}
+
+static BOOL FileHasEncodingTag(char *lpData,SIZE_T cbData)
+{
+  FILEVARS fv;
+  FileVars_Init(lpData,cbData,&fv);
+  return (fv.mask & FV_ENCODING) != 0;
+}
+
+//=============================================================================
+//
+//  EditEnsureStyledView()
+//
+//  Large documents are styled only as far as the visible area (plus half a
+//  screen of margin). Styling the rest was costing one full lex pass per
+//  keystroke, because a modification resets endStyled to the caret.
+//
+static BOOL EditIsLargeDocument(int iLength)
+{
+  ULONGLONG ullLimit;
+  if (iLargeFileColouriseMB <= 0)
+    return TRUE;
+  ullLimit = (ULONGLONG)iLargeFileColouriseMB * 1024 * 1024;
+  return (ULONGLONG)iLength >= ullLimit;
+}
+
+static int EditStyledViewEnd(HWND hwnd,int iCaret)
+{
+  int iFirst = (int)SendMessage(hwnd,SCI_GETFIRSTVISIBLELINE,0,0);
+  int iLines = (int)SendMessage(hwnd,SCI_LINESONSCREEN,0,0);
+  int iLineCount = (int)SendMessage(hwnd,SCI_GETLINECOUNT,0,0);
+  int iLast, iTo, iCaretLine;
+
+  if (iLines < 10)
+    iLines = 10;   // window not laid out yet
+  iLast = iFirst + iLines + iLines / 2;
+  if (iLast >= iLineCount)
+    iLast = iLineCount - 1;
+  if (iLast < 0)
+    iLast = 0;
+
+  iTo = (int)SendMessage(hwnd,SCI_GETLINEENDPOSITION,iLast,0);
+
+  // Brace matching reads the style at the caret, so never leave it behind.
+  iCaretLine = (int)SendMessage(hwnd,SCI_LINEFROMPOSITION,iCaret,0);
+  if (iCaretLine > iLast) {
+    int iCaretEnd = (int)SendMessage(hwnd,SCI_GETLINEENDPOSITION,iCaretLine,0);
+    if (iCaretEnd > iTo)
+      iTo = iCaretEnd;
+  }
+  return iTo;
+}
+
+// Called from SCN_UPDATEUI. Small documents keep the old "colourise to EOF"
+// behaviour; large ones only extend the styled range into the visible window.
+void EditEnsureStyledView(HWND hwnd)
+{
+  int iLength = (int)SendMessage(hwnd,SCI_GETLENGTH,0,0);
+  int iEndStyled = (int)SendMessage(hwnd,SCI_GETENDSTYLED,0,0);
+  int iFrom, iTo;
+
+  /* P3: plain text mode has no lexer; writing default styles would only move
+     the style buffer's gap inside a multi-GB document. */
+  if (bPlainTextMode)
+    return;
+
+  if (iLength <= 0 || iEndStyled >= iLength)
+    return;
+
+  if (!EditIsLargeDocument(iLength)) {
+    iFrom = (int)SendMessage(hwnd,SCI_POSITIONFROMLINE,
+              SendMessage(hwnd,SCI_LINEFROMPOSITION,iEndStyled,0),0);
+    SendMessage(hwnd,SCI_COLOURISE,iFrom,(LPARAM)-1);
+    return;
+  }
+
+  iFrom = (int)SendMessage(hwnd,SCI_POSITIONFROMLINE,
+            SendMessage(hwnd,SCI_LINEFROMPOSITION,iEndStyled,0),0);
+  iTo = EditStyledViewEnd(hwnd,(int)SendMessage(hwnd,SCI_GETCURRENTPOS,0,0));
+  if (iTo > iLength)
+    iTo = iLength;
+  if (iTo <= iEndStyled)
+    return;
+
+  SendMessage(hwnd,SCI_COLOURISE,iFrom,iTo);
+}
+
+// Called after a lexer change (including the one during file load). Small
+// documents are styled completely; large ones only up to the visible window,
+// so opening a big file does not lex the whole thing up front.
+void EditColouriseDocument(HWND hwnd)
+{
+  int iLength = (int)SendMessage(hwnd,SCI_GETLENGTH,0,0);
+  int iTo;
+
+  /* P3: no lexer in plain text mode, so there is nothing to colourise. */
+  if (bPlainTextMode)
+    return;
+
+  if (iLength <= 0)
+    return;
+
+  if (!EditIsLargeDocument(iLength)) {
+    SendMessage(hwnd,SCI_COLOURISE,0,(LPARAM)-1);
+    return;
+  }
+
+  iTo = EditStyledViewEnd(hwnd,(int)SendMessage(hwnd,SCI_GETCURRENTPOS,0,0));
+  if (iTo > iLength)
+    iTo = iLength;
+  if (iTo <= 0)
+    iTo = min(iLength,100);
+  SendMessage(hwnd,SCI_COLOURISE,0,iTo);
+}
+
+static BOOL EditLoadSetText(HWND hwnd,const char *pchText,SIZE_T cbText,BOOL *pbDocTouched)
+{
+  if (LG_DocTooLarge((ULONGLONG)cbText)) {
+    WCHAR wchSize[32];
+    LG_FormatSize((ULONGLONG)cbText,wchSize,COUNTOF(wchSize));
+    MsgBox(MBWARN,IDS_ERR_DOC_TOOLARGE,wchSize);
+    return FALSE;
+  }
+
+  *pbDocTouched = TRUE;
+  EditSetNewText(hwnd,(char*)pchText,(DWORD)cbText);
+
+  if ((ULONGLONG)SendMessage(hwnd,SCI_GETLENGTH,0,0) != (ULONGLONG)cbText) {
+    EditSetNewText(hwnd,"",0);
+    MsgBox(MBWARN,IDS_ERR_FILE_READBACK);
+    return FALSE;
+  }
+
+  return TRUE;
+}
+
+// Decides the encoding before the legacy Notepad2 path runs. Either loads the
+// text itself (UTF-32), or steers the legacy path by setting iSrcEncoding.
+// lpData is freed only when SMART_LOADED is returned.
+static int EditSmartDetect(HWND hwnd,LPCWSTR pszFile,char *lpData,SIZE_T *pcbData,
+                           BOOL bSkip,int *iEncoding,int *iEOLMode,BOOL *pbDocTouched)
+{
+  ENC_RESULT r;
+  int iEnc = -1;
+
+  if (iSrcEncoding != -1 && (mEncoding[iSrcEncoding].uFlags & NCP_UTF32)) {
+    // explicit UTF-32 (recode / command line)
+    iEnc = iSrcEncoding;
+    ZeroMemory(&r,sizeof(r));
+    r.kind = (mEncoding[iEnc].uFlags & NCP_UTF32_BE) ? ENC_KIND_UTF32BE : ENC_KIND_UTF32LE;
+    {
+      const BYTE *b = (const BYTE *)lpData;
+      if (*pcbData >= 4 &&
+          ((r.kind == ENC_KIND_UTF32LE && b[0] == 0xFF && b[1] == 0xFE && b[2] == 0 && b[3] == 0) ||
+           (r.kind == ENC_KIND_UTF32BE && b[0] == 0 && b[1] == 0 && b[2] == 0xFE && b[3] == 0xFF)))
+        r.hasBom = TRUE, r.bomLen = 4;
+    }
+  }
+  else {
+    if (bSkip || !bSmartEncodingDetect || iSrcEncoding != -1 || iWeakSrcEncoding != -1)
+      return SMART_FALLBACK;
+    Enc_Detect((const BYTE *)lpData,*pcbData,&r);
+  }
+
+  switch (r.kind) {
+    case ENC_KIND_BINARY:
+      return (InfoBox(MBYESNO,L"MsgBinaryFile",IDS_WARN_BINARYFILE,PathFindFileName(pszFile)) == IDYES)
+               ? SMART_FALLBACK : SMART_CANCEL;
+
+    case ENC_KIND_UTF32LE:
+    case ENC_KIND_UTF32BE: {
+      BOOL bBE = (r.kind == ENC_KIND_UTF32BE);
+      SIZE_T cb = 0;
+      char *p;
+      int iUtf32Reason = 0;
+      SIZE_T cbPayload = *pcbData - r.bomLen;
+
+      if (LG_IncompleteTail(cbPayload,4) != 0) {
+        InfoBox(MBWARN,L"MsgFileIncomplete",IDS_ERR_FILE_INCOMPLETE,LG_IncompleteTail(cbPayload,4));
+        return SMART_CANCEL;
+      }
+
+      p = Utf32ToUtf8((const BYTE *)lpData + r.bomLen,cbPayload,bBE,&cb,&iUtf32Reason);
+      if (!p) {
+        if (iUtf32Reason == 2) {
+          WCHAR wchSize[32];
+          LG_FormatSize((ULONGLONG)cbPayload,wchSize,COUNTOF(wchSize));
+          MsgBox(MBWARN,IDS_ERR_DOC_TOOLARGE,wchSize);
+          return SMART_CANCEL;
+        }
+        if (iUtf32Reason == 1) {
+          MsgBox(MBWARN,IDS_ERR_LOAD_MEMORY);
+          return SMART_CANCEL;
+        }
+        return SMART_FALLBACK;
+      }
+      if (iEnc < 0)
+        iEnc = Encoding_FindUtf32(bBE,r.hasBom);
+      SendMessage(hwnd,SCI_SETCODEPAGE,SC_CP_UTF8,0);
+      FileVars_Init(p,cb,&fvCurFile);
+      if (!EditLoadSetText(hwnd,p,cb,pbDocTouched)) {
+        GlobalFree(p);
+        return SMART_CANCEL;   // caller still owns lpData
+      }
+      *iEOLMode = EditDetectEOLMode(hwnd,p,cb);
+      *iEncoding = iEnc;
+      GlobalFree(p);
+      GlobalFree(lpData);
+      return SMART_LOADED;
+    }
+
+    case ENC_KIND_UTF8:
+      // Valid UTF-8 (no BOM) beats a stale "coding: gbk" tag in plain-text files.
+      if (!r.hasBom && !r.pureAscii && FileHasEncodingTag(lpData,*pcbData) &&
+          !Enc_ExtensionHonorsTags(PathFindExtension(pszFile)))
+        iSrcEncoding = CPI_UTF8;
+      return SMART_FALLBACK;
+
+    case ENC_KIND_CODEPAGE:
+      if (FileHasEncodingTag(lpData,*pcbData) && Enc_ExtensionHonorsTags(PathFindExtension(pszFile)))
+        return SMART_FALLBACK;
+      if (r.codePage == (UINT)GetACP() && (mEncoding[iDefaultEncoding].uFlags & NCP_DEFAULT))
+        iSrcEncoding = CPI_DEFAULT;
+      else if ((iEnc = Encoding_FindCodePage(r.codePage)) >= 0)
+        iSrcEncoding = iEnc;
+      else
+        return SMART_FALLBACK;
+      iEncDetectConfidence = r.confidence;
+      return SMART_FALLBACK;
+
+    default:
+      /* Scintilla cannot hold >= 2 GiB of text. For sources above INT_MAX
+         bytes only UTF-16/UTF-32 can still fit, and the legacy int-based
+         detection cannot inspect them: steer by the sampled verdict. */
+      if (*pcbData > (SIZE_T)INT_MAX) {
+        if (r.kind == ENC_KIND_UTF16LE) {
+          iSrcEncoding = CPI_UNICODE;
+          return SMART_FALLBACK;
+        }
+        if (r.kind == ENC_KIND_UTF16BE) {
+          iSrcEncoding = CPI_UNICODEBE;
+          return SMART_FALLBACK;
+        }
+      }
+      return SMART_FALLBACK;   // UTF-16 and BOM files: the legacy path handles them
+  }
+}
+
+
+static void EditReportDocTooLarge(ULONGLONG cbDoc)
+{
+  WCHAR wchSize[32];
+  LG_FormatSize(cbDoc,wchSize,COUNTOF(wchSize));
+  MsgBox(MBWARN,IDS_ERR_DOC_TOOLARGE,wchSize);
+}
+
+/* _swab takes an int, so swap in bounded chunks (UTF-16 BE -> LE). */
+static void EditSwapBytes16(char *p,SIZE_T cb)
+{
+  while (cb >= (SIZE_T)(1 << 30)) {
+    _swab(p,p,1 << 30);
+    p += (1 << 30);
+    cb -= (SIZE_T)(1 << 30);
+  }
+  if (cb > 1)
+    _swab(p,p,(int)cb);
+}
+
+//=============================================================================
+//
 //  EditLoadFile()
 //
 BOOL EditLoadFile(
@@ -1418,18 +1911,22 @@ BOOL EditLoadFile(
        int* iEncoding,
        int* iEOLMode,
        BOOL *pbUnicodeErr,
-       BOOL *pbFileTooBig)
+       BOOL *pbFileTooBig,
+       BOOL *pbDocTouched,
+       BOOL *pbPlainText)
 {
 
   HANDLE hFile;
+  LARGE_INTEGER liFileSize;
 
-  DWORD  dwFileSize;
+  ULONGLONG ullFileSize;
+  SIZE_T    cbBufSize;
   DWORD  dwFileSizeLimit;
-  DWORD  dwBufSize;
   BOOL   bReadSuccess;
+  BOOL   bPlain;
 
   char* lpData;
-  DWORD cbData;
+  SIZE_T cbData;
   //char  *cp;
   int _iDefaultEncoding;
 
@@ -1438,6 +1935,8 @@ BOOL EditLoadFile(
 
   *pbUnicodeErr = FALSE;
   *pbFileTooBig = FALSE;
+  *pbDocTouched = FALSE;
+  *pbPlainText = FALSE;
 
   hFile = CreateFile(pszFile,
                      GENERIC_READ,
@@ -1454,28 +1953,81 @@ BOOL EditLoadFile(
     return FALSE;
   }
 
-  // calculate buffer limit
-  dwFileSize = GetFileSize(hFile,NULL);
-  dwBufSize  = dwFileSize + 10;
+  // 64-bit size. GetFileSize() would only return the low DWORD and silently
+  // truncate anything above 4 GB (or produce an empty doc between 2 and 4 GB).
+  if (!GetFileSizeEx(hFile,&liFileSize) || liFileSize.QuadPart < 0) {
+    CloseHandle(hFile);
+    iSrcEncoding = -1;
+    iWeakSrcEncoding = -1;
+    return FALSE;
+  }
+  ullFileSize = (ULONGLONG)liFileSize.QuadPart;
 
-  // Check if a warning message should be displayed for large files
-  dwFileSizeLimit = IniGetInt(L"Settings2",L"FileLoadWarningMB",1);
-  if (dwFileSizeLimit != 0 && dwFileSizeLimit * 1024 * 1024 < dwFileSize) {
-    if (InfoBox(MBYESNO,L"MsgFileSizeWarning",IDS_WARNLOADBIGFILE) != IDYES) {
+  /* > 1 GiB is not a hard limit: ask, then open in plain text mode. */
+  bPlain = LG_NeedsPlainText(ullFileSize);
+  if (bPlain) {
+    WCHAR wchSize[32];
+    LG_FormatSize(ullFileSize,wchSize,COUNTOF(wchSize));
+    if (InfoBox(MBYESNO,L"MsgPlainTextAsk",IDS_PLAINTEXT_ASK,wchSize) != IDYES) {
       CloseHandle(hFile);
       *pbFileTooBig = TRUE;
       iSrcEncoding = -1;
       iWeakSrcEncoding = -1;
       return FALSE;
     }
+    *pbPlainText = TRUE;
+  }
+  else {
+    // Check if a warning message should be displayed for large files
+    dwFileSizeLimit = IniGetInt(L"Settings2",L"FileLoadWarningMB",1);
+    if (dwFileSizeLimit > 4096)
+      dwFileSizeLimit = 4096;
+    if (dwFileSizeLimit != 0 && (ULONGLONG)dwFileSizeLimit * 1024 * 1024 < ullFileSize) {
+      if (InfoBox(MBYESNO,L"MsgFileSizeWarning",IDS_WARNLOADBIGFILE) != IDYES) {
+        CloseHandle(hFile);
+        *pbFileTooBig = TRUE;
+        iSrcEncoding = -1;
+        iWeakSrcEncoding = -1;
+        return FALSE;
+      }
+    }
   }
 
-  lpData = GlobalAlloc(GPTR,dwBufSize);
-  bReadSuccess = ReadFile(hFile,lpData,(DWORD)GlobalSize(lpData)-2,&cbData,NULL);
+  if (ullFileSize > (ULONGLONG)(SIZE_T)-1 - 16) {
+    CloseHandle(hFile);
+    *pbFileTooBig = TRUE;
+    MsgBox(MBWARN,IDS_ERR_LOAD_MEMORY);
+    iSrcEncoding = -1;
+    iWeakSrcEncoding = -1;
+    return FALSE;
+  }
+  cbBufSize = (SIZE_T)ullFileSize + 16;
+
+  lpData = GlobalAlloc(GPTR,cbBufSize);
+  if (lpData == NULL) {
+    CloseHandle(hFile);
+    *pbFileTooBig = TRUE;
+    MsgBox(MBWARN,IDS_ERR_LOAD_MEMORY);
+    iSrcEncoding = -1;
+    iWeakSrcEncoding = -1;
+    return FALSE;
+  }
+
+  cbData = 0;
+  bReadSuccess = TRUE;
+  while ((ULONGLONG)cbData < ullFileSize) {
+    DWORD cbWant = (DWORD)min((ULONGLONG)0x10000000,ullFileSize - (ULONGLONG)cbData);
+    DWORD cbGot = 0;
+    if (!ReadFile(hFile,lpData + cbData,cbWant,&cbGot,NULL) || cbGot == 0) {
+      bReadSuccess = FALSE;
+      break;
+    }
+    cbData += cbGot;
+  }
   dwLastIOError = GetLastError();
   CloseHandle(hFile);
 
-  if (!bReadSuccess) {
+  if (!bReadSuccess || (ULONGLONG)cbData != ullFileSize) {
     GlobalFree(lpData);
     iSrcEncoding = -1;
     iWeakSrcEncoding = -1;
@@ -1484,6 +2036,36 @@ BOOL EditLoadFile(
 
   if (!Encoding_IsValid(iDefaultEncoding))
     iDefaultEncoding = CPI_DEFAULT;
+
+  iEncDetectConfidence = 100;
+  if (cbData > 0) {
+    int r = EditSmartDetect(hwnd,pszFile,lpData,&cbData,bSkipEncodingDetection,iEncoding,iEOLMode,pbDocTouched);
+    if (r == SMART_LOADED) {
+      iSrcEncoding = -1;
+      iWeakSrcEncoding = -1;
+      return TRUE;
+    }
+    if (r == SMART_CANCEL) {
+      GlobalFree(lpData);
+      *pbFileTooBig = TRUE;   // suppresses the generic load-error box
+      iSrcEncoding = -1;
+      iWeakSrcEncoding = -1;
+      return FALSE;
+    }
+  }
+
+  /* Scintilla stores positions in int. A source above INT_MAX bytes can only
+     fit if it is UTF-16/UTF-32; the legacy int-based heuristics cannot even
+     inspect such a buffer, so refuse with the technical reason. */
+  if (cbData > (SIZE_T)INT_MAX &&
+      iSrcEncoding != CPI_UNICODE && iSrcEncoding != CPI_UNICODEBE) {
+    GlobalFree(lpData);
+    *pbFileTooBig = TRUE;
+    EditReportDocTooLarge((ULONGLONG)cbData);
+    iSrcEncoding = -1;
+    iWeakSrcEncoding = -1;
+    return FALSE;
+  }
 
   _iDefaultEncoding = iDefaultEncoding;
   if (iWeakSrcEncoding != -1 && Encoding_IsValid(iWeakSrcEncoding))
@@ -1503,7 +2085,12 @@ BOOL EditLoadFile(
     else
       *iEncoding = iSrcEncoding;
     SendMessage(hwnd,SCI_SETCODEPAGE,(mEncoding[*iEncoding].uFlags & NCP_DEFAULT) ? iDefaultCodePage : SC_CP_UTF8,0);
-    EditSetNewText(hwnd,"",0);
+    if (!EditLoadSetText(hwnd,"",0,pbDocTouched)) {
+      GlobalFree(lpData);
+      iSrcEncoding = -1;
+      iWeakSrcEncoding = -1;
+      return FALSE;
+    }
     SendMessage(hwnd,SCI_SETEOLMODE,iLineEndings[iDefaultEOLMode],0);
     GlobalFree(lpData);
   }
@@ -1513,6 +2100,8 @@ BOOL EditLoadFile(
       (iSrcEncoding == CPI_UNICODE || iSrcEncoding == CPI_UNICODEBE || !IsUTF8Signature(lpData))) // check for UTF-8 signature
   {
     char* lpDataUTF8;
+    LPWSTR lpSrc;
+    int cchSrc, cbUtf8;
 
     if (iSrcEncoding == CPI_UNICODE) {
       bBOM = (*((UNALIGNED PWCHAR)lpData) == 0xFEFF);
@@ -1521,8 +2110,17 @@ BOOL EditLoadFile(
     else if (iSrcEncoding == CPI_UNICODEBE)
       bBOM = (*((UNALIGNED PWCHAR)lpData) == 0xFFFE);
 
+    if (LG_IncompleteTail(cbData,2) != 0) {
+      GlobalFree(lpData);
+      *pbFileTooBig = TRUE;
+      InfoBox(MBWARN,L"MsgFileIncomplete",IDS_ERR_FILE_INCOMPLETE,LG_IncompleteTail(cbData,2));
+      iSrcEncoding = -1;
+      iWeakSrcEncoding = -1;
+      return FALSE;
+    }
+
     if (iSrcEncoding == CPI_UNICODEBE || bReverse) {
-      _swab(lpData,lpData,cbData);
+      EditSwapBytes16(lpData,cbData);
       if (bBOM)
         *iEncoding = CPI_UNICODEBEBOM;
       else
@@ -1535,22 +2133,76 @@ BOOL EditLoadFile(
         *iEncoding = CPI_UNICODE;
     }
 
-    lpDataUTF8 = GlobalAlloc(GPTR,(cbData * 3) + 2);
-    cbData = WideCharToMultiByte(CP_UTF8,0,(bBOM) ? (LPWSTR)lpData + 1 : (LPWSTR)lpData,
-              (bBOM) ? (cbData)/sizeof(WCHAR) : cbData/sizeof(WCHAR) + 1,lpDataUTF8,(int)GlobalSize(lpDataUTF8),NULL,NULL);
-
-    if (cbData == 0) {
-      cbData = WideCharToMultiByte(CP_ACP,0,(bBOM) ? (LPWSTR)lpData + 1 : (LPWSTR)lpData,
-                (-1),lpDataUTF8,(int)GlobalSize(lpDataUTF8),NULL,NULL);
-      *pbUnicodeErr = TRUE;
+    lpSrc  = (bBOM) ? (LPWSTR)lpData + 1 : (LPWSTR)lpData;
+    {
+      SIZE_T cchTotal = cbData / sizeof(WCHAR);
+      SIZE_T cchUse;
+      if (bBOM) {
+        if (cchTotal == 0) {
+          GlobalFree(lpData);
+          *pbFileTooBig = TRUE;
+          MsgBox(MBWARN,IDS_ERR_FILE_READBACK);
+          iSrcEncoding = -1;
+          iWeakSrcEncoding = -1;
+          return FALSE;
+        }
+        cchTotal--;
+      }
+      cchUse = cchTotal;
+      cchSrc = (cchUse > (SIZE_T)INT_MAX) ? -1 : (int)cchUse;
     }
+    if (cchSrc < 0) {
+      GlobalFree(lpData);
+      *pbFileTooBig = TRUE;
+      EditReportDocTooLarge((ULONGLONG)cbData);
+      iSrcEncoding = -1;
+      iWeakSrcEncoding = -1;
+      return FALSE;
+    }
+
+    cbUtf8 = WideCharToMultiByte(CP_UTF8,0,lpSrc,cchSrc,NULL,0,NULL,NULL);
+    if (cbUtf8 <= 0 || LG_DocTooLarge((ULONGLONG)cbUtf8)) {
+      GlobalFree(lpData);
+      *pbFileTooBig = TRUE;
+      if (cbUtf8 > 0)
+        EditReportDocTooLarge((ULONGLONG)cbUtf8);
+      else
+        MsgBox(MBWARN,IDS_ERR_FILE_READBACK);
+      iSrcEncoding = -1;
+      iWeakSrcEncoding = -1;
+      return FALSE;
+    }
+
+    lpDataUTF8 = GlobalAlloc(GPTR,(SIZE_T)cbUtf8 + 1);
+    if (lpDataUTF8 == NULL) {
+      GlobalFree(lpData);
+      *pbFileTooBig = TRUE;
+      MsgBox(MBWARN,IDS_ERR_LOAD_MEMORY);
+      iSrcEncoding = -1;
+      iWeakSrcEncoding = -1;
+      return FALSE;
+    }
+    if (WideCharToMultiByte(CP_UTF8,0,lpSrc,cchSrc,lpDataUTF8,cbUtf8,NULL,NULL) != cbUtf8) {
+      GlobalFree(lpDataUTF8);
+      GlobalFree(lpData);
+      *pbFileTooBig = TRUE;
+      MsgBox(MBWARN,IDS_ERR_FILE_READBACK);
+      iSrcEncoding = -1;
+      iWeakSrcEncoding = -1;
+      return FALSE;
+    }
+    cbData = (SIZE_T)cbUtf8;
 
     GlobalFree(lpData);
     SendMessage(hwnd,SCI_SETCODEPAGE,SC_CP_UTF8,0);
-    EditSetNewText(hwnd,"",0);
-    FileVars_Init(lpDataUTF8,cbData-1,&fvCurFile);
-    EditSetNewText(hwnd,lpDataUTF8,cbData-1);
-    *iEOLMode = EditDetectEOLMode(hwnd,lpDataUTF8,cbData-1);
+    FileVars_Init(lpDataUTF8,cbData,&fvCurFile);
+    if (!EditLoadSetText(hwnd,lpDataUTF8,(SIZE_T)cbData,pbDocTouched)) {
+      GlobalFree(lpDataUTF8);
+      iSrcEncoding = -1;
+      iWeakSrcEncoding = -1;
+      return FALSE;
+    }
+    *iEOLMode = EditDetectEOLMode(hwnd,lpDataUTF8,cbData);
     GlobalFree(lpDataUTF8);
   }
 
@@ -1560,22 +2212,31 @@ BOOL EditLoadFile(
             ((IsUTF8Signature(lpData) ||
               FileVars_IsUTF8(&fvCurFile) ||
               (iSrcEncoding == CPI_UTF8 || iSrcEncoding == CPI_UTF8SIGN) ||
-              (IsUTF8(lpData,cbData) &&
+              (IsUTF8(lpData,(int)cbData) &&
               (((UTF8_mbslen_bytes(UTF8StringStart(lpData)) - 1 !=
-                UTF8_mbslen(UTF8StringStart(lpData),IsUTF8Signature(lpData) ? cbData-3 : cbData)) ||
+                UTF8_mbslen(UTF8StringStart(lpData),IsUTF8Signature(lpData) ? (int)(cbData-3) : (int)cbData)) ||
                 mEncoding[_iDefaultEncoding].uFlags & NCP_UTF8 ||
                 bLoadASCIIasUTF8))))) && !(FileVars_IsNonUTF8(&fvCurFile) &&
                   (iSrcEncoding != CPI_UTF8 && iSrcEncoding != CPI_UTF8SIGN)))
     {
       SendMessage(hwnd,SCI_SETCODEPAGE,SC_CP_UTF8,0);
-      EditSetNewText(hwnd,"",0);
       if (IsUTF8Signature(lpData)) {
-        EditSetNewText(hwnd,UTF8StringStart(lpData),cbData-3);
+        if (!EditLoadSetText(hwnd,UTF8StringStart(lpData),(SIZE_T)(cbData-3),pbDocTouched)) {
+          GlobalFree(lpData);
+          iSrcEncoding = -1;
+          iWeakSrcEncoding = -1;
+          return FALSE;
+        }
         *iEncoding = CPI_UTF8SIGN;
         *iEOLMode = EditDetectEOLMode(hwnd,UTF8StringStart(lpData),cbData-3);
       }
       else {
-        EditSetNewText(hwnd,lpData,cbData);
+        if (!EditLoadSetText(hwnd,lpData,(SIZE_T)cbData,pbDocTouched)) {
+          GlobalFree(lpData);
+          iSrcEncoding = -1;
+          iWeakSrcEncoding = -1;
+          return FALSE;
+        }
         *iEncoding = CPI_UTF8;
         *iEOLMode = EditDetectEOLMode(hwnd,lpData,cbData);
       }
@@ -1586,7 +2247,8 @@ BOOL EditLoadFile(
 
       UINT uCodePage = CP_UTF8;
       LPWSTR lpDataWide;
-      int cbDataWide;
+      char *lpUtf8;
+      int cchWide, cbUtf8;
 
       if (iSrcEncoding != -1)
         *iEncoding = iSrcEncoding;
@@ -1607,32 +2269,94 @@ BOOL EditLoadFile(
       }
 
       if ((mEncoding[*iEncoding].uFlags & NCP_8BIT && mEncoding[*iEncoding].uCodePage != CP_UTF7) ||
-          (mEncoding[*iEncoding].uCodePage == CP_UTF7 && IsUTF7(lpData,cbData))) {
+          (mEncoding[*iEncoding].uCodePage == CP_UTF7 && IsUTF7(lpData,(int)cbData))) {
 
         uCodePage  = mEncoding[*iEncoding].uCodePage;
 
-        lpDataWide = GlobalAlloc(GPTR,cbData * 2 + 16);
-        cbDataWide = MultiByteToWideChar(uCodePage,0,lpData,cbData,lpDataWide,(int)GlobalSize(lpDataWide)/sizeof(WCHAR));
+        cchWide = MultiByteToWideChar(uCodePage,0,lpData,(int)cbData,NULL,0);
+        if (cchWide <= 0) {
+          GlobalFree(lpData);
+          *pbFileTooBig = TRUE;
+          EditReportDocTooLarge((ULONGLONG)cbData);
+          iSrcEncoding = -1;
+          iWeakSrcEncoding = -1;
+          return FALSE;
+        }
 
+        lpDataWide = GlobalAlloc(GPTR,(SIZE_T)cchWide * sizeof(WCHAR) + 2);
+        if (lpDataWide == NULL) {
+          GlobalFree(lpData);
+          *pbFileTooBig = TRUE;
+          MsgBox(MBWARN,IDS_ERR_LOAD_MEMORY);
+          iSrcEncoding = -1;
+          iWeakSrcEncoding = -1;
+          return FALSE;
+        }
+        if (MultiByteToWideChar(uCodePage,0,lpData,(int)cbData,lpDataWide,cchWide) != cchWide) {
+          GlobalFree(lpDataWide);
+          GlobalFree(lpData);
+          *pbFileTooBig = TRUE;
+          MsgBox(MBWARN,IDS_ERR_FILE_READBACK);
+          iSrcEncoding = -1;
+          iWeakSrcEncoding = -1;
+          return FALSE;
+        }
         GlobalFree(lpData);
-        lpData = GlobalAlloc(GPTR,cbDataWide * 3 + 16);
 
-        cbData = WideCharToMultiByte(CP_UTF8,0,lpDataWide,cbDataWide,lpData,(int)GlobalSize(lpData),NULL,NULL);
+        cbUtf8 = WideCharToMultiByte(CP_UTF8,0,lpDataWide,cchWide,NULL,0,NULL,NULL);
+        if (cbUtf8 <= 0 || LG_DocTooLarge((ULONGLONG)cbUtf8)) {
+          GlobalFree(lpDataWide);
+          *pbFileTooBig = TRUE;
+          if (cbUtf8 > 0)
+            EditReportDocTooLarge((ULONGLONG)cbUtf8);
+          else
+            MsgBox(MBWARN,IDS_ERR_FILE_READBACK);
+          iSrcEncoding = -1;
+          iWeakSrcEncoding = -1;
+          return FALSE;
+        }
+
+        lpUtf8 = GlobalAlloc(GPTR,(SIZE_T)cbUtf8 + 1);
+        if (lpUtf8 == NULL) {
+          GlobalFree(lpDataWide);
+          *pbFileTooBig = TRUE;
+          MsgBox(MBWARN,IDS_ERR_LOAD_MEMORY);
+          iSrcEncoding = -1;
+          iWeakSrcEncoding = -1;
+          return FALSE;
+        }
+        if (WideCharToMultiByte(CP_UTF8,0,lpDataWide,cchWide,lpUtf8,cbUtf8,NULL,NULL) != cbUtf8) {
+          GlobalFree(lpUtf8);
+          GlobalFree(lpDataWide);
+          *pbFileTooBig = TRUE;
+          MsgBox(MBWARN,IDS_ERR_FILE_READBACK);
+          iSrcEncoding = -1;
+          iWeakSrcEncoding = -1;
+          return FALSE;
+        }
         GlobalFree(lpDataWide);
 
         SendMessage(hwnd,SCI_SETCODEPAGE,SC_CP_UTF8,0);
-        EditSetNewText(hwnd,"",0);
-        EditSetNewText(hwnd,lpData,cbData);
-        *iEOLMode = EditDetectEOLMode(hwnd,lpData,cbData);
+        if (!EditLoadSetText(hwnd,lpUtf8,(SIZE_T)cbUtf8,pbDocTouched)) {
+          GlobalFree(lpUtf8);
+          iSrcEncoding = -1;
+          iWeakSrcEncoding = -1;
+          return FALSE;
+        }
+        *iEOLMode = EditDetectEOLMode(hwnd,lpUtf8,cbUtf8);
 
-        GlobalFree(lpData);
+        GlobalFree(lpUtf8);
       }
 
       else {
 
         SendMessage(hwnd,SCI_SETCODEPAGE,iDefaultCodePage,0);
-        EditSetNewText(hwnd,"",0);
-        EditSetNewText(hwnd,lpData,cbData);
+        if (!EditLoadSetText(hwnd,lpData,(SIZE_T)cbData,pbDocTouched)) {
+          GlobalFree(lpData);
+          iSrcEncoding = -1;
+          iWeakSrcEncoding = -1;
+          return FALSE;
+        }
         *iEncoding = CPI_DEFAULT;
         *iEOLMode = EditDetectEOLMode(hwnd,lpData,cbData);
         GlobalFree(lpData);
@@ -1646,6 +2370,89 @@ BOOL EditLoadFile(
 
 }
 
+
+// Lists up to 12 distinct characters that uCodePage cannot represent, plus the
+// total count and the line of the first one. Scans at most 2M UTF-16 units.
+void Encoding_ListLostChars(HWND hwnd,UINT uCodePage,LPWSTR pszOut,int cchOut)
+{
+  /* The list is capped at 2M UTF-16 units, so only a bounded prefix needs to
+     be converted. This keeps a huge document from allocating (and overflowing)
+     another full-size buffer just to build a warning string. */
+  int cbDoc = (int)SendMessage(hwnd,SCI_GETLENGTH,0,0);
+  SIZE_T cb = min((SIZE_T)cbDoc,(SIZE_T)(16 * 1024 * 1024));
+  char *p = GlobalAlloc(GPTR,cb + 1);
+  LPWSTR w;
+  int cch, i, nLost = 0, nShown = 0, iFirst = -1;
+  WCHAR wchShown[12][3];
+  WCHAR wchFmt[96], wchTail[128];
+
+  *pszOut = 0;
+  if (!p)
+    return;
+  SendMessage(hwnd,SCI_GETTEXT,(WPARAM)(cb + 1),(LPARAM)p);
+  w = GlobalAlloc(GPTR,(cb + 1) * sizeof(WCHAR));
+  cch = w ? MultiByteToWideChar(CP_UTF8,0,p,(int)cb,w,(int)(cb + 1)) : 0;
+  if (cch > 2 * 1024 * 1024)
+    cch = 2 * 1024 * 1024;
+
+  for (i = 0; i < cch; i++) {
+    int n = (IS_HIGH_SURROGATE(w[i]) && i + 1 < cch && IS_LOW_SURROGATE(w[i+1])) ? 2 : 1;
+    BOOL bUsed = FALSE;
+    char out[16];
+    if (w[i] >= 0x80 || uCodePage == 37 || uCodePage == 500 || uCodePage == 875 || uCodePage == 1026) {
+      WideCharToMultiByte(uCodePage,WC_NO_BEST_FIT_CHARS,w + i,n,out,sizeof(out),NULL,&bUsed);
+      if (bUsed) {
+        int k, dup = 0;
+        if (iFirst < 0)
+          iFirst = i;
+        nLost++;
+        for (k = 0; k < nShown; k++)
+          if (wchShown[k][0] == w[i] && (n == 1 || wchShown[k][1] == w[i+1]))
+            dup = 1;
+        if (!dup && nShown < 12) {
+          wchShown[nShown][0] = w[i];
+          wchShown[nShown][1] = (n == 2) ? w[i+1] : 0;
+          wchShown[nShown][2] = 0;
+          nShown++;
+        }
+      }
+    }
+    i += n - 1;
+  }
+
+  for (i = 0; i < nShown; i++) {
+    if (i)
+      StrCatN(pszOut,L"  ",cchOut);
+    StrCatN(pszOut,wchShown[i],cchOut);
+  }
+  if (nLost > 0) {
+    int iLine;
+    int iBytePos = WideCharToMultiByte(CP_UTF8,0,w,iFirst,NULL,0,NULL,NULL);
+    iLine = (int)SendMessage(hwnd,SCI_LINEFROMPOSITION,iBytePos,0) + 1;
+    GetString(IDS_ERR_DATALOSS_COUNT,wchFmt,COUNTOF(wchFmt));
+    wsprintf(wchTail,wchFmt,nLost,iLine);
+    StrCatN(pszOut,wchTail,cchOut);
+  }
+  if (w)
+    GlobalFree(w);
+  GlobalFree(p);
+}
+
+
+/* WriteFile takes a DWORD; loop so a save is not limited to 4 GB per call. */
+static BOOL EditWriteAll(HANDLE hFile,const void *p,SIZE_T cb)
+{
+  const BYTE *b = (const BYTE *)p;
+  while (cb > 0) {
+    DWORD chunk = (DWORD)min(cb,(SIZE_T)(256 * 1024 * 1024));
+    DWORD written = 0;
+    if (!WriteFile(hFile,b,chunk,&written,NULL) || written != chunk)
+      return FALSE;
+    b += chunk;
+    cb -= chunk;
+  }
+  return TRUE;
+}
 
 //=============================================================================
 //
@@ -1663,7 +2470,7 @@ BOOL EditSaveFile(
   BOOL   bWriteSuccess;
 
   char* lpData;
-  DWORD cbData;
+  SIZE_T cbData;
   DWORD dwBytesWritten;
 
   *pbCancelDataLoss = FALSE;
@@ -1709,62 +2516,135 @@ BOOL EditSaveFile(
     EditStripTrailingBlanks(hwnd,TRUE);
 
   // get text
-  cbData = (int)SendMessage(hwnd,SCI_GETLENGTH,0,0);
+  cbData = (SIZE_T)SendMessage(hwnd,SCI_GETLENGTH,0,0);
   lpData = GlobalAlloc(GPTR,cbData + 1);
-  SendMessage(hwnd,SCI_GETTEXT,GlobalSize(lpData),(LPARAM)lpData);
+  if (!lpData) {
+    CloseHandle(hFile);
+    MsgBox(MBWARN,IDS_ERR_SAVE_MEMORY);
+    return FALSE;
+  }
+  SendMessage(hwnd,SCI_GETTEXT,(WPARAM)(cbData + 1),(LPARAM)lpData);
 
   if (cbData == 0) {
+    LARGE_INTEGER liDiskSize;
+    // Last line of defence: an empty document must not silently truncate a
+    // non-empty file on disk (e.g. after a load that only appeared to succeed).
+    if (GetFileSizeEx(hFile,&liDiskSize) && liDiskSize.QuadPart > 0 &&
+        InfoBox(MBYESNO,L"MsgSaveEmpty",IDS_WARN_SAVEEMPTY) != IDYES) {
+      CloseHandle(hFile);
+      *pbCancelDataLoss = TRUE;   // suppress the generic save-error box
+      dwLastIOError = ERROR_CANCELLED;
+      return FALSE;
+    }
     bWriteSuccess = SetEndOfFile(hFile);
     dwLastIOError = GetLastError();
   }
 
   else {
+    if (mEncoding[iEncoding].uFlags & NCP_UTF32)
+    {
+      BOOL bBE = (mEncoding[iEncoding].uFlags & NCP_UTF32_BE) != 0;
+      SIZE_T cbWideAlloc = cbData * 2 + 16;
+      LPWSTR lpW;
+      int cchW;
+      SIZE_T cbOut, o = 0;
+      BYTE *out;
+      int i;
 
-  // FIXME: move checks in front of disk file access
-  /*if ((mEncoding[iEncoding].uFlags & NCP_UNICODE) == 0 && (mEncoding[iEncoding].uFlags & NCP_UTF8_SIGN) == 0) {
-      BOOL bEncodingMismatch = TRUE;
-      FILEVARS fv;
-      FileVars_Init(lpData,cbData,&fv);
-      if (fv.mask & FV_ENCODING) {
-        int iAltEncoding;
-        if (FileVars_IsValidEncoding(&fv)) {
-          iAltEncoding = FileVars_GetEncoding(&fv);
-          if (iAltEncoding == iEncoding)
-            bEncodingMismatch = FALSE;
-          else if ((mEncoding[iAltEncoding].uFlags & NCP_UTF8) && (mEncoding[iEncoding].uFlags & NCP_UTF8))
-            bEncodingMismatch = FALSE;
+      lpW = GlobalAlloc(GPTR,cbWideAlloc);
+      if (!lpW) {
+        GlobalFree(lpData);
+        CloseHandle(hFile);
+        MsgBox(MBWARN,IDS_ERR_SAVE_MEMORY);
+        return FALSE;
+      }
+      cchW = MultiByteToWideChar(CP_UTF8,0,lpData,(int)cbData,lpW,(int)(cbWideAlloc / sizeof(WCHAR)));
+      if (cchW <= 0) {
+        GlobalFree(lpW);
+        GlobalFree(lpData);
+        CloseHandle(hFile);
+        MsgBox(MBWARN,IDS_ERR_SAVE_LIMIT);
+        return FALSE;
+      }
+      cbOut = (SIZE_T)cchW * 4 + 8;
+      if (cbOut < (SIZE_T)cchW) {
+        GlobalFree(lpW);
+        GlobalFree(lpData);
+        CloseHandle(hFile);
+        MsgBox(MBWARN,IDS_ERR_SAVE_LIMIT);
+        return FALSE;
+      }
+      out = GlobalAlloc(GPTR,cbOut);
+      if (!out) {
+        GlobalFree(lpW);
+        GlobalFree(lpData);
+        CloseHandle(hFile);
+        MsgBox(MBWARN,IDS_ERR_SAVE_MEMORY);
+        return FALSE;
+      }
+
+      if (mEncoding[iEncoding].uFlags & NCP_UTF32_BOM) {
+        static const BYTE bomLE[4] = { 0xFF,0xFE,0,0 }, bomBE[4] = { 0,0,0xFE,0xFF };
+        CopyMemory(out,bBE ? bomBE : bomLE,4);
+        o = 4;
+      }
+      for (i = 0; i < cchW; i++) {
+        UINT c = lpW[i];
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < cchW && lpW[i+1] >= 0xDC00 && lpW[i+1] <= 0xDFFF) {
+          c = 0x10000 + ((c - 0xD800) << 10) + (lpW[i+1] - 0xDC00);
+          i++;
         }
-        if (bEncodingMismatch) {
-          Encoding_GetLabel(iAltEncoding);
-          Encoding_GetLabel(iEncoding);
-          InfoBox(0,L"MsgEncodingMismatch",IDS_ENCODINGMISMATCH,
-            mEncoding[iAltEncoding].wchLabel,
-            mEncoding[iEncoding].wchLabel);
+        if (bBE) {
+          out[o++] = (BYTE)(c >> 24); out[o++] = (BYTE)(c >> 16);
+          out[o++] = (BYTE)(c >> 8);  out[o++] = (BYTE)c;
+        }
+        else {
+          out[o++] = (BYTE)c;         out[o++] = (BYTE)(c >> 8);
+          out[o++] = (BYTE)(c >> 16); out[o++] = (BYTE)(c >> 24);
         }
       }
-    }*/
 
-    if (mEncoding[iEncoding].uFlags & NCP_UNICODE)
+      bWriteSuccess = SetEndOfFile(hFile) && EditWriteAll(hFile,out,o);
+      dwLastIOError = GetLastError();
+      GlobalFree(out);
+      GlobalFree(lpW);
+      GlobalFree(lpData);
+    }
+
+    else if (mEncoding[iEncoding].uFlags & NCP_UNICODE)
     {
+      SIZE_T cbWideAlloc = cbData * 2 + 16;
       LPWSTR lpDataWide;
-      int    cbDataWide;
+      int cbDataWide;
 
-      SetEndOfFile(hFile);
-
-      lpDataWide = GlobalAlloc(GPTR,cbData * 2 + 16);
-      cbDataWide = MultiByteToWideChar(CP_UTF8,0,lpData,cbData,lpDataWide,(int)GlobalSize(lpDataWide)/sizeof(WCHAR));
-
-      if (mEncoding[iEncoding].uFlags & NCP_UNICODE_BOM) {
-        if (mEncoding[iEncoding].uFlags & NCP_UNICODE_REVERSE)
-          WriteFile(hFile,(LPCVOID)"\xFE\xFF",2,&dwBytesWritten,NULL);
-        else
-          WriteFile(hFile,(LPCVOID)"\xFF\xFE",2,&dwBytesWritten,NULL);
+      lpDataWide = GlobalAlloc(GPTR,cbWideAlloc);
+      if (!lpDataWide) {
+        GlobalFree(lpData);
+        CloseHandle(hFile);
+        MsgBox(MBWARN,IDS_ERR_SAVE_MEMORY);
+        return FALSE;
+      }
+      cbDataWide = MultiByteToWideChar(CP_UTF8,0,lpData,(int)cbData,lpDataWide,(int)(cbWideAlloc / sizeof(WCHAR)));
+      if (cbDataWide <= 0) {
+        GlobalFree(lpDataWide);
+        GlobalFree(lpData);
+        CloseHandle(hFile);
+        MsgBox(MBWARN,IDS_ERR_SAVE_LIMIT);
+        return FALSE;
       }
 
       if (mEncoding[iEncoding].uFlags & NCP_UNICODE_REVERSE)
-        _swab((char*)lpDataWide,(char*)lpDataWide,cbDataWide * sizeof(WCHAR));
+        EditSwapBytes16((char*)lpDataWide,(SIZE_T)cbDataWide * sizeof(WCHAR));
 
-      bWriteSuccess = WriteFile(hFile,lpDataWide,cbDataWide * sizeof(WCHAR),&dwBytesWritten,NULL);
+      bWriteSuccess = SetEndOfFile(hFile);
+      if (bWriteSuccess && (mEncoding[iEncoding].uFlags & NCP_UNICODE_BOM)) {
+        if (mEncoding[iEncoding].uFlags & NCP_UNICODE_REVERSE)
+          bWriteSuccess = WriteFile(hFile,(LPCVOID)"\xFE\xFF",2,&dwBytesWritten,NULL);
+        else
+          bWriteSuccess = WriteFile(hFile,(LPCVOID)"\xFF\xFE",2,&dwBytesWritten,NULL);
+      }
+      if (bWriteSuccess)
+        bWriteSuccess = EditWriteAll(hFile,lpDataWide,(SIZE_T)cbDataWide * sizeof(WCHAR));
       dwLastIOError = GetLastError();
 
       GlobalFree(lpDataWide);
@@ -1773,12 +2653,11 @@ BOOL EditSaveFile(
 
     else if (mEncoding[iEncoding].uFlags & NCP_UTF8)
     {
-      SetEndOfFile(hFile);
-
-      if (mEncoding[iEncoding].uFlags & NCP_UTF8_SIGN)
-        WriteFile(hFile,(LPCVOID)"\xEF\xBB\xBF",3,&dwBytesWritten,NULL);
-
-      bWriteSuccess = WriteFile(hFile,lpData,cbData,&dwBytesWritten,NULL);
+      bWriteSuccess = SetEndOfFile(hFile);
+      if (bWriteSuccess && (mEncoding[iEncoding].uFlags & NCP_UTF8_SIGN))
+        bWriteSuccess = WriteFile(hFile,(LPCVOID)"\xEF\xBB\xBF",3,&dwBytesWritten,NULL);
+      if (bWriteSuccess)
+        bWriteSuccess = EditWriteAll(hFile,lpData,cbData);
       dwLastIOError = GetLastError();
 
       GlobalFree(lpData);
@@ -1786,47 +2665,107 @@ BOOL EditSaveFile(
 
     else if (mEncoding[iEncoding].uFlags & NCP_8BIT) {
 
-      BOOL bCancelDataLoss = FALSE;
+      BOOL bLossy = FALSE, bSwitchUtf8 = FALSE;
       UINT uCodePage = mEncoding[iEncoding].uCodePage;
+      SIZE_T cbWideAlloc = cbData * 2 + 16;
+      LPWSTR lpDataWide;
+      int cbDataWide, cbOut, n;
+      BYTE *out;
 
-      LPWSTR lpDataWide = GlobalAlloc(GPTR,cbData * 2 + 16);
-      int    cbDataWide = MultiByteToWideChar(CP_UTF8,0,lpData,cbData,lpDataWide,(int)GlobalSize(lpDataWide)/sizeof(WCHAR));
-
-      // Special cases: 42, 50220, 50221, 50222, 50225, 50227, 50229, 54936, 57002-11, 65000, 65001
-      if (uCodePage == CP_UTF7 || uCodePage == 54936) {
+      lpDataWide = GlobalAlloc(GPTR,cbWideAlloc);
+      if (!lpDataWide) {
         GlobalFree(lpData);
-        lpData = GlobalAlloc(GPTR,GlobalSize(lpDataWide)*2);
+        CloseHandle(hFile);
+        MsgBox(MBWARN,IDS_ERR_SAVE_MEMORY);
+        return FALSE;
       }
-      else
-        ZeroMemory(lpData,GlobalSize(lpData));
+      cbDataWide = MultiByteToWideChar(CP_UTF8,0,lpData,(int)cbData,lpDataWide,(int)(cbWideAlloc / sizeof(WCHAR)));
+      if (cbDataWide <= 0) {
+        GlobalFree(lpDataWide);
+        GlobalFree(lpData);
+        CloseHandle(hFile);
+        MsgBox(MBWARN,IDS_ERR_SAVE_LIMIT);
+        return FALSE;
+      }
 
-      if (uCodePage == CP_UTF7 || uCodePage == 54936)
-        cbData = WideCharToMultiByte(uCodePage,0,lpDataWide,cbDataWide,lpData,(int)GlobalSize(lpData),NULL,NULL);
-      else {
-        cbData = WideCharToMultiByte(uCodePage,WC_NO_BEST_FIT_CHARS,lpDataWide,cbDataWide,lpData,(int)GlobalSize(lpData),NULL,&bCancelDataLoss);
-        if (!bCancelDataLoss) {
-          cbData = WideCharToMultiByte(uCodePage,0,lpDataWide,cbDataWide,lpData,(int)GlobalSize(lpData),NULL,NULL);
-          bCancelDataLoss = FALSE;
+      cbOut = WideCharToMultiByte(uCodePage,0,lpDataWide,cbDataWide,NULL,0,NULL,NULL);
+      if (cbOut <= 0) {
+        GlobalFree(lpDataWide);
+        GlobalFree(lpData);
+        CloseHandle(hFile);
+        MsgBox(MBWARN,IDS_ERR_SAVE_LIMIT);
+        return FALSE;
+      }
+
+      out = GlobalAlloc(GPTR,(SIZE_T)cbOut + 1);
+      if (!out) {
+        GlobalFree(lpDataWide);
+        GlobalFree(lpData);
+        CloseHandle(hFile);
+        MsgBox(MBWARN,IDS_ERR_SAVE_MEMORY);
+        return FALSE;
+      }
+
+      n = WideCharToMultiByte(uCodePage,WC_NO_BEST_FIT_CHARS,lpDataWide,cbDataWide,(char*)out,cbOut,NULL,&bLossy);
+      if (n == 0) {
+        bLossy = FALSE;
+        n = WideCharToMultiByte(uCodePage,0,lpDataWide,cbDataWide,(char*)out,cbOut,NULL,NULL);
+      }
+      else if (bLossy) {
+        WCHAR wchLost[256];
+        int r;
+        Encoding_ListLostChars(hwnd,uCodePage,wchLost,COUNTOF(wchLost));
+        Encoding_GetLabel(iEncoding);
+        r = MsgBox(MBYESNOCANCEL,IDS_ERR_DATALOSS,mEncoding[iEncoding].wchLabel,wchLost);
+        if (r == IDYES)
+          bSwitchUtf8 = TRUE;
+        else if (r != IDNO) {
+          GlobalFree(out);
+          GlobalFree(lpDataWide);
+          GlobalFree(lpData);
+          CloseHandle(hFile);
+          *pbCancelDataLoss = TRUE;
+          return FALSE;
+        }
+        else {
+          bLossy = FALSE;
+          n = WideCharToMultiByte(uCodePage,0,lpDataWide,cbDataWide,(char*)out,cbOut,NULL,NULL);
         }
       }
       GlobalFree(lpDataWide);
 
-      if (!bCancelDataLoss || InfoBox(MBOKCANCEL,L"MsgConv3",IDS_ERR_UNICODE2) == IDOK) {
-        SetEndOfFile(hFile);
-        bWriteSuccess = WriteFile(hFile,lpData,cbData,&dwBytesWritten,NULL);
-        dwLastIOError = GetLastError();
-      }
-      else {
-        bWriteSuccess = FALSE;
-        *pbCancelDataLoss = TRUE;
+      if (n <= 0 && !bSwitchUtf8) {
+        GlobalFree(out);
+        GlobalFree(lpData);
+        CloseHandle(hFile);
+        MsgBox(MBWARN,IDS_ERR_SAVE_LIMIT);
+        return FALSE;
       }
 
-      GlobalFree(lpData);
+      if (bSwitchUtf8) {
+        GlobalFree(out);
+        GlobalFree(lpData);
+        lpData = GlobalAlloc(GPTR,cbData + 1);
+        if (!lpData) {
+          CloseHandle(hFile);
+          MsgBox(MBWARN,IDS_ERR_SAVE_MEMORY);
+          return FALSE;
+        }
+        SendMessage(hwnd,SCI_GETTEXT,(WPARAM)(cbData + 1),(LPARAM)lpData);
+        *pbCancelDataLoss = 2;   // signals "switched to UTF-8"
+        bWriteSuccess = SetEndOfFile(hFile) && EditWriteAll(hFile,lpData,cbData);
+        GlobalFree(lpData);
+      }
+      else {
+        bWriteSuccess = SetEndOfFile(hFile) && EditWriteAll(hFile,out,(SIZE_T)n);
+        GlobalFree(out);
+        GlobalFree(lpData);
+      }
+      dwLastIOError = GetLastError();
     }
 
     else {
-      SetEndOfFile(hFile);
-      bWriteSuccess = WriteFile(hFile,lpData,cbData,&dwBytesWritten,NULL);
+      bWriteSuccess = SetEndOfFile(hFile) && EditWriteAll(hFile,lpData,cbData);
       dwLastIOError = GetLastError();
       GlobalFree(lpData);
     }
@@ -2110,83 +3049,7 @@ void EditSentenceCase(HWND hwnd)
 //
 void EditURLEncode(HWND hwnd)
 {
-  int cchTextW;
-  int iCurPos;
-  int iAnchorPos;
-  UINT cpEdit;
-
-  iCurPos    = (int)SendMessage(hwnd,SCI_GETCURRENTPOS,0,0);
-  iAnchorPos = (int)SendMessage(hwnd,SCI_GETANCHOR,0,0);
-
-  if (iCurPos != iAnchorPos)
-  {
-    if (SC_SEL_RECTANGLE != SendMessage(hwnd,SCI_GETSELECTIONMODE,0,0))
-    {
-      int iSelCount = (int)SendMessage(hwnd,SCI_GETSELECTIONEND,0,0) -
-                        (int)SendMessage(hwnd,SCI_GETSELECTIONSTART,0,0);
-
-      char*  pszText;
-      LPWSTR pszTextW;
-
-      DWORD  cchEscaped;
-      char*  pszEscaped;
-      DWORD  cchEscapedW;
-      LPWSTR pszEscapedW;
-
-      pszText = LocalAlloc(LPTR,(iSelCount)+2);
-      if (pszText == NULL) {
-        return;
-      }
-
-      pszTextW = LocalAlloc(LPTR,(iSelCount*2)+2);
-      if (pszTextW == NULL) {
-        LocalFree(pszText);
-        return;
-      }
-
-      SendMessage(hwnd,SCI_GETSELTEXT,0,(LPARAM)pszText);
-      cpEdit = (UINT)SendMessage(hwnd,SCI_GETCODEPAGE,0,0);
-      cchTextW = MultiByteToWideChar(cpEdit,0,pszText,iSelCount,pszTextW,(int)LocalSize(pszTextW)/sizeof(WCHAR));
-
-      pszEscaped = LocalAlloc(LPTR,LocalSize(pszText) * 3);
-      if (pszEscaped == NULL) {
-        LocalFree(pszText);
-        LocalFree(pszTextW);
-        return;
-      }
-
-      pszEscapedW = LocalAlloc(LPTR,LocalSize(pszTextW) * 3);
-      if (pszEscapedW == NULL) {
-        LocalFree(pszText);
-        LocalFree(pszTextW);
-        LocalFree(pszEscaped);
-        return;
-      }
-
-      cchEscapedW = (int)LocalSize(pszEscapedW) / sizeof(WCHAR);
-      UrlEscape(pszTextW,pszEscapedW,&cchEscapedW,URL_ESCAPE_SEGMENT_ONLY);
-
-      cchEscaped = WideCharToMultiByte(cpEdit,0,pszEscapedW,cchEscapedW,pszEscaped,(int)LocalSize(pszEscaped),NULL,NULL);
-
-      if (iCurPos < iAnchorPos)
-        iAnchorPos = iCurPos + cchEscaped;
-      else
-        iCurPos = iAnchorPos + cchEscaped;
-
-      SendMessage(hwnd,SCI_BEGINUNDOACTION,0,0);
-      SendMessage(hwnd,SCI_CLEAR,0,0);
-      SendMessage(hwnd,SCI_ADDTEXT,(WPARAM)cchEscaped,(LPARAM)pszEscaped);
-      SendMessage(hwnd,SCI_SETSEL,(WPARAM)iAnchorPos,(LPARAM)iCurPos);
-      SendMessage(hwnd,SCI_ENDUNDOACTION,0,0);
-
-      LocalFree(pszText);
-      LocalFree(pszTextW);
-      LocalFree(pszEscaped);
-      LocalFree(pszEscapedW);
-    }
-    else
-      MsgBox(MBINFO,IDS_SELRECT);
-  }
+  TextCmd_Run(hwndMain,hwnd,IDM_EDIT_URLENCODE);
 }
 
 
@@ -2196,83 +3059,7 @@ void EditURLEncode(HWND hwnd)
 //
 void EditURLDecode(HWND hwnd)
 {
-  int cchTextW;
-  int iCurPos;
-  int iAnchorPos;
-  UINT cpEdit;
-
-  iCurPos    = (int)SendMessage(hwnd,SCI_GETCURRENTPOS,0,0);
-  iAnchorPos = (int)SendMessage(hwnd,SCI_GETANCHOR,0,0);
-
-  if (iCurPos != iAnchorPos)
-  {
-    if (SC_SEL_RECTANGLE != SendMessage(hwnd,SCI_GETSELECTIONMODE,0,0))
-    {
-      int iSelCount = (int)SendMessage(hwnd,SCI_GETSELECTIONEND,0,0) -
-                        (int)SendMessage(hwnd,SCI_GETSELECTIONSTART,0,0);
-
-      char*  pszText;
-      LPWSTR pszTextW;
-
-      DWORD  cchUnescaped;
-      char*  pszUnescaped;
-      DWORD  cchUnescapedW;
-      LPWSTR pszUnescapedW;
-
-      pszText = LocalAlloc(LPTR,(iSelCount)+2);
-      if (pszText == NULL) {
-        return;
-      }
-
-      pszTextW = LocalAlloc(LPTR,(iSelCount*2)+2);
-      if (pszTextW == NULL) {
-        LocalFree(pszText);
-        return;
-      }
-
-      SendMessage(hwnd,SCI_GETSELTEXT,0,(LPARAM)pszText);
-      cpEdit = (UINT)SendMessage(hwnd,SCI_GETCODEPAGE,0,0);
-      cchTextW = MultiByteToWideChar(cpEdit,0,pszText,iSelCount,pszTextW,(int)LocalSize(pszTextW)/sizeof(WCHAR));
-
-      pszUnescaped = LocalAlloc(LPTR,LocalSize(pszText) * 3);
-      if (pszUnescaped == NULL) {
-        LocalFree(pszText);
-        LocalFree(pszTextW);
-        return;
-      }
-
-      pszUnescapedW = LocalAlloc(LPTR,LocalSize(pszTextW) * 3);
-      if (pszUnescapedW == NULL) {
-        LocalFree(pszText);
-        LocalFree(pszTextW);
-        LocalFree(pszUnescaped);
-        return;
-      }
-
-      cchUnescapedW = (int)LocalSize(pszUnescapedW) / sizeof(WCHAR);
-      UrlUnescape(pszTextW,pszUnescapedW,&cchUnescapedW,0);
-
-      cchUnescaped = WideCharToMultiByte(cpEdit,0,pszUnescapedW,cchUnescapedW,pszUnescaped,(int)LocalSize(pszUnescaped),NULL,NULL);
-
-      if (iCurPos < iAnchorPos)
-        iAnchorPos = iCurPos + cchUnescaped;
-      else
-        iCurPos = iAnchorPos + cchUnescaped;
-
-      SendMessage(hwnd,SCI_BEGINUNDOACTION,0,0);
-      SendMessage(hwnd,SCI_CLEAR,0,0);
-      SendMessage(hwnd,SCI_ADDTEXT,(WPARAM)cchUnescaped,(LPARAM)pszUnescaped);
-      SendMessage(hwnd,SCI_SETSEL,(WPARAM)iAnchorPos,(LPARAM)iCurPos);
-      SendMessage(hwnd,SCI_ENDUNDOACTION,0,0);
-
-      LocalFree(pszText);
-      LocalFree(pszTextW);
-      LocalFree(pszUnescaped);
-      LocalFree(pszUnescapedW);
-    }
-    else
-      MsgBox(MBINFO,IDS_SELRECT);
-  }
+  TextCmd_Run(hwndMain,hwnd,IDM_EDIT_URLDECODE);
 }
 
 
@@ -2281,32 +3068,7 @@ void EditURLDecode(HWND hwnd)
 //  EditEscapeCChars()
 //
 void EditEscapeCChars(HWND hwnd) {
-
-  if (SendMessage(hwnd,SCI_GETSELECTIONEND,0,0) - SendMessage(hwnd,SCI_GETSELECTIONSTART,0,0))
-  {
-    if (SC_SEL_RECTANGLE != SendMessage(hwnd,SCI_GETSELECTIONMODE,0,0))
-    {
-      EDITFINDREPLACE efr = { "", "", "", "", 0, 0, 0, 0, 0, 0, hwnd };
-
-      SendMessage(hwnd,SCI_BEGINUNDOACTION,0,0);
-
-      lstrcpyA(efr.szFind,"\\");
-      lstrcpyA(efr.szReplace,"\\\\");
-      EditReplaceAllInSelection(hwnd,&efr,FALSE);
-
-      lstrcpyA(efr.szFind,"\"");
-      lstrcpyA(efr.szReplace,"\\\"");
-      EditReplaceAllInSelection(hwnd,&efr,FALSE);
-
-      lstrcpyA(efr.szFind,"\'");
-      lstrcpyA(efr.szReplace,"\\\'");
-      EditReplaceAllInSelection(hwnd,&efr,FALSE);
-
-      SendMessage(hwnd,SCI_ENDUNDOACTION,0,0);
-    }
-    else
-      MsgBox(MBINFO,IDS_SELRECT);
-  }
+  TextCmd_Run(hwndMain,hwnd,IDM_EDIT_ESCAPECCHARS);
 }
 
 
@@ -2315,32 +3077,7 @@ void EditEscapeCChars(HWND hwnd) {
 //  EditUnescapeCChars()
 //
 void EditUnescapeCChars(HWND hwnd) {
-
-  if (SendMessage(hwnd,SCI_GETSELECTIONEND,0,0) - SendMessage(hwnd,SCI_GETSELECTIONSTART,0,0))
-  {
-    if (SC_SEL_RECTANGLE != SendMessage(hwnd,SCI_GETSELECTIONMODE,0,0))
-    {
-      EDITFINDREPLACE efr = { "", "", "", "", 0, 0, 0, 0, 0, 0, hwnd };
-
-      SendMessage(hwnd,SCI_BEGINUNDOACTION,0,0);
-
-      lstrcpyA(efr.szFind,"\\\\");
-      lstrcpyA(efr.szReplace,"\\");
-      EditReplaceAllInSelection(hwnd,&efr,FALSE);
-
-      lstrcpyA(efr.szFind,"\\\"");
-      lstrcpyA(efr.szReplace,"\"");
-      EditReplaceAllInSelection(hwnd,&efr,FALSE);
-
-      lstrcpyA(efr.szFind,"\\\'");
-      lstrcpyA(efr.szReplace,"\'");
-      EditReplaceAllInSelection(hwnd,&efr,FALSE);
-
-      SendMessage(hwnd,SCI_ENDUNDOACTION,0,0);
-    }
-    else
-      MsgBox(MBINFO,IDS_SELRECT);
-  }
+  TextCmd_Run(hwndMain,hwnd,IDM_EDIT_UNESCAPECCHARS);
 }
 
 
@@ -2354,26 +3091,33 @@ void EditChar2Hex(HWND hwnd) {
 
     int iSelStart = (int)SendMessage(hwnd,SCI_GETSELECTIONSTART,0,0);
     int iSelEnd = (int)SendMessage(hwnd,SCI_GETSELECTIONEND,0,0);
+    int cbSel = iSelEnd - iSelStart;
 
+    // A single character is at most 4 bytes (UTF-8); a surrogate pair counts as one.
     if (SendMessage(hwnd,SCI_LINEFROMPOSITION,(WPARAM)iSelStart,0) ==
         SendMessage(hwnd,SCI_LINEFROMPOSITION,(WPARAM)iSelEnd,0) &&
-        iSelEnd == (int)SendMessage(hwnd,SCI_POSITIONAFTER,(WPARAM)iSelStart,0)) {
+        cbSel > 0 && cbSel <= 4) {
 
       char  ch[32];
       WCHAR wch[32];
       UINT  cp = (UINT)SendMessage(hwnd,SCI_GETCODEPAGE,0,0);
+      int   cwch;
 
       SendMessage(hwnd,SCI_GETSELTEXT,0,(LPARAM)ch);
 
-      if (ch[0] == 0)
+      if (ch[0] == 0 && cbSel == 1)
         lstrcpyA(ch,"\\x00");
 
       else {
-        MultiByteToWideChar(cp,0,ch,-1,wch,COUNTOF(wch));
-        if (wch[0] <= 0xFF)
+        cwch = MultiByteToWideChar(cp,0,ch,cbSel,wch,COUNTOF(wch));
+        if (cwch == 1 && wch[0] <= 0xFF)
           wsprintfA(ch,"\\x%02X",wch[0] & 0xFF);
-        else
+        else if (cwch == 1)
           wsprintfA(ch,"\\u%04X",wch[0]);
+        else if (cwch == 2 && IS_HIGH_SURROGATE(wch[0]) && IS_LOW_SURROGATE(wch[1]))
+          wsprintfA(ch,"\\U%08X",0x10000 + (((wch[0] - 0xD800) << 10) | (wch[1] - 0xDC00)));
+        else
+          return;
       }
 
       SendMessage(hwnd,SCI_REPLACESEL,0,(LPARAM)ch);
@@ -2409,6 +3153,16 @@ void EditHex2Char(HWND hwnd) {
         if (StrChrIA(ch,' ') || StrChrIA(ch,'\t') || StrChrIA(ch,'\r') || StrChrIA(ch,'\n') || StrChrIA(ch,'-'))
           return;
 
+        // \u{1F600} -> \u1F600
+        if (StrCmpNIA(ch,"\\u{",3) == 0 || StrCmpNIA(ch,"u{",2) == 0) {
+          char *pb = StrChrA(ch,'{');
+          char *pe = StrChrA(pb,'}');
+          if (!pe || pe[1] != 0)
+            return;
+          *pe = 0;
+          MoveMemory(pb,pb+1,lstrlenA(pb+1)+1);
+        }
+
         if (StrCmpNIA(ch,"\\x",2) == 0 || StrCmpNIA(ch,"\\u",2) == 0) {
           ch[0] = '0';
           ch[1] = 'x';
@@ -2421,6 +3175,8 @@ void EditHex2Char(HWND hwnd) {
 
         if (sscanf(ch,"%x",&i) == 1) {
           int cch;
+          if ((unsigned)i > 0x10FFFF || (i >= 0xD800 && i <= 0xDFFF))
+            return;
           if (i == 0) {
             ch[0] = 0;
             cch = 1;
@@ -2428,7 +3184,15 @@ void EditHex2Char(HWND hwnd) {
           else {
             UINT  cp = (UINT)SendMessage(hwnd,SCI_GETCODEPAGE,0,0);
             WCHAR wch[4];
-            wsprintf(wch,L"%lc",(WCHAR)i);
+            if (i > 0xFFFF) {
+              wch[0] = (WCHAR)(0xD800 + ((i - 0x10000) >> 10));
+              wch[1] = (WCHAR)(0xDC00 + ((i - 0x10000) & 0x3FF));
+              wch[2] = 0;
+            }
+            else {
+              wch[0] = (WCHAR)i;
+              wch[1] = 0;
+            }
             cch = WideCharToMultiByte(cp,0,wch,-1,ch,COUNTOF(ch),NULL,NULL) - 1;
             if (bTrySelExpand && (char)SendMessage(hwnd,SCI_GETCHARAT,(WPARAM)iSelStart-1,0) == '\\') {
               iSelStart--;
@@ -5156,6 +5920,74 @@ void EditGetExcerpt(HWND hwnd,LPWSTR lpszExcerpt,DWORD cchExcerpt)
 }
 
 
+// Remembered across find/replace dialogs for the session.
+static BOOL bFindMarkAll = FALSE;
+
+// Builds a search query from the dialog controls without touching *lpefr.
+static BOOL FindDlg_GetQuery(HWND hwnd,LPEDITFINDREPLACE lpefr,LPEDITFINDREPLACE q)
+{
+  UINT cp = (UINT)SendMessage(lpefr->hwnd,SCI_GETCODEPAGE,0,0);
+  CopyMemory(q,lpefr,sizeof(EDITFINDREPLACE));
+  if (!GetDlgItemTextA2W(cp,hwnd,IDC_FINDTEXT,q->szFind,COUNTOF(q->szFind)))
+    return FALSE;
+  q->fuFlags = 0;
+  if (IsDlgButtonChecked(hwnd,IDC_FINDCASE) == BST_CHECKED)
+    q->fuFlags |= SCFIND_MATCHCASE;
+  if (IsDlgButtonChecked(hwnd,IDC_FINDWORD) == BST_CHECKED)
+    q->fuFlags |= SCFIND_WHOLEWORD;
+  if (IsDlgButtonChecked(hwnd,IDC_FINDSTART) == BST_CHECKED)
+    q->fuFlags |= SCFIND_WORDSTART;
+  if (IsDlgButtonChecked(hwnd,IDC_FINDREGEXP) == BST_CHECKED)
+    q->fuFlags |= SCFIND_REGEXP | SCFIND_POSIX;
+  q->bTransformBS = (IsDlgButtonChecked(hwnd,IDC_FINDTRANSFORMBS) == BST_CHECKED);
+  return TRUE;
+}
+
+static void FindDlg_ShowCount(HWND hwnd,LPEDITFINDREPLACE q,BOOL bMark)
+{
+  WCHAR tch[128] = L"";
+  WCHAR tchNum[32], tchPos[32];
+  int iCur = 0;
+  int n;
+
+  if (bPlainTextMode) {
+    GetString(IDS_PLAINTEXT_COUNT,tch,COUNTOF(tch));
+    SetDlgItemText(hwnd,IDC_FINDCOUNTTEXT,tch);
+    return;
+  }
+
+  n = EditCountMatchesEx(q->hwnd,q,bMark,&iCur);
+  if (n > 0) {
+    wsprintf(tchNum,L"%i",n);
+    FormatNumberStr(tchNum);
+    if (iCur > 0) {
+      wsprintf(tchPos,L"%i",iCur);
+      FormatNumberStr(tchPos);
+      FormatString(tch,COUNTOF(tch),IDS_SI_FINDPOS,tchPos,tchNum);
+    }
+    else
+      FormatString(tch,COUNTOF(tch),IDS_SI_FINDCOUNT,tchNum);
+  }
+  else if (n == 0)
+    GetString(IDS_SI_FINDNONE,tch,COUNTOF(tch));
+  SetDlgItemText(hwnd,IDC_FINDCOUNTTEXT,tch);
+}
+
+static void FindDlg_Recount(HWND hwnd)
+{
+  EDITFINDREPLACE q;
+  LPEDITFINDREPLACE lpefr = (LPEDITFINDREPLACE)GetWindowLongPtr(hwnd,DWLP_USER);
+  if (!lpefr)
+    return;
+  if (FindDlg_GetQuery(hwnd,lpefr,&q))
+    FindDlg_ShowCount(hwnd,&q,bFindMarkAll);
+  else {
+    EditClearFindMarks(lpefr->hwnd);
+    SetDlgItemText(hwnd,IDC_FINDCOUNTTEXT,L"");
+  }
+}
+
+
 //=============================================================================
 //
 //  EditFindReplaceDlgProcW()
@@ -5255,6 +6087,11 @@ INT_PTR CALLBACK EditFindReplaceDlgProcW(HWND hwnd,UINT umsg,WPARAM wParam,LPARA
         if (lpefr->bNoFindWrap)
           CheckDlgButton(hwnd,IDC_NOWRAP,BST_CHECKED);
 
+        if (bFindMarkAll) {
+          CheckDlgButton(hwnd,IDC_FINDMARKALL,BST_CHECKED);
+          PostMessage(hwnd,WM_COMMAND,MAKELONG(IDC_FINDMARKALL,BN_CLICKED),0);
+        }
+
         if (GetDlgItem(hwnd,IDC_REPLACE)) {
           if (bSwitchedFindReplace) {
             if (lpefr->bFindClose)
@@ -5316,22 +6153,58 @@ INT_PTR CALLBACK EditFindReplaceDlgProcW(HWND hwnd,UINT umsg,WPARAM wParam,LPARA
             EnableWindow(GetDlgItem(hwnd,IDC_REPLACEALL),bEnable);
             EnableWindow(GetDlgItem(hwnd,IDC_REPLACEINSEL),bEnable);
 
+            EnableWindow(GetDlgItem(hwnd,IDC_FINDCOUNT),bEnable);
+
             if (HIWORD(wParam) == CBN_CLOSEUP) {
               LONG lSelEnd;
               SendDlgItemMessage(hwnd,LOWORD(wParam),CB_GETEDITSEL,0,(LPARAM)&lSelEnd);
               SendDlgItemMessage(hwnd,LOWORD(wParam),CB_SETEDITSEL,0,MAKELPARAM(lSelEnd,lSelEnd));
             }
+
+            // The old count no longer matches the search text.
+            if (LOWORD(wParam) == IDC_FINDTEXT &&
+                (HIWORD(wParam) == CBN_EDITCHANGE || HIWORD(wParam) == CBN_SELCHANGE)) {
+              if (bFindMarkAll)
+                PostMessage(hwnd,WM_COMMAND,MAKELONG(IDC_FINDMARKALL,BN_CLICKED),0);
+              else
+                SetDlgItemText(hwnd,IDC_FINDCOUNTTEXT,L"");
+            }
           }
           break;
 
         case IDC_FINDREGEXP:
-          if (IsDlgButtonChecked(hwnd,IDC_FINDREGEXP) == BST_CHECKED)
+        case IDC_FINDTRANSFORMBS:
+        case IDC_FINDCASE:
+        case IDC_FINDWORD:
+        case IDC_FINDSTART:
+          if (LOWORD(wParam) == IDC_FINDREGEXP &&
+              IsDlgButtonChecked(hwnd,IDC_FINDREGEXP) == BST_CHECKED)
             CheckDlgButton(hwnd,IDC_FINDTRANSFORMBS,BST_UNCHECKED);
+          if (LOWORD(wParam) == IDC_FINDTRANSFORMBS &&
+              IsDlgButtonChecked(hwnd,IDC_FINDTRANSFORMBS) == BST_CHECKED)
+            CheckDlgButton(hwnd,IDC_FINDREGEXP,BST_UNCHECKED);
+          if (bFindMarkAll)
+            FindDlg_Recount(hwnd);
+          else
+            SetDlgItemText(hwnd,IDC_FINDCOUNTTEXT,L"");
           break;
 
-        case IDC_FINDTRANSFORMBS:
-          if (IsDlgButtonChecked(hwnd,IDC_FINDTRANSFORMBS) == BST_CHECKED)
-            CheckDlgButton(hwnd,IDC_FINDREGEXP,BST_UNCHECKED);
+        case IDC_FINDCOUNT:
+          {
+            EDITFINDREPLACE q;
+            lpefr = (LPEDITFINDREPLACE)GetWindowLongPtr(hwnd,DWLP_USER);
+            if (FindDlg_GetQuery(hwnd,lpefr,&q))
+              FindDlg_ShowCount(hwnd,&q,bFindMarkAll);
+          }
+          break;
+
+        case IDC_FINDMARKALL:
+          bFindMarkAll = (IsDlgButtonChecked(hwnd,IDC_FINDMARKALL) == BST_CHECKED);
+          FindDlg_Recount(hwnd);
+          if (!bFindMarkAll) {
+            lpefr = (LPEDITFINDREPLACE)GetWindowLongPtr(hwnd,DWLP_USER);
+            EditClearFindMarks(lpefr->hwnd);
+          }
           break;
 
         case IDOK:
@@ -5488,6 +6361,19 @@ INT_PTR CALLBACK EditFindReplaceDlgProcW(HWND hwnd,UINT umsg,WPARAM wParam,LPARA
               EditReplaceAllInSelection(lpefr->hwnd,lpefr,TRUE);
               break;
           }
+
+          if (!bCloseDlg && IsWindow(hwnd) &&
+              (LOWORD(wParam) == IDC_REPLACE || LOWORD(wParam) == IDC_REPLACEALL ||
+               LOWORD(wParam) == IDC_REPLACEINSEL)) {
+            if (bFindMarkAll)
+              FindDlg_Recount(hwnd);
+            else
+              SetDlgItemText(hwnd,IDC_FINDCOUNTTEXT,L"");
+          }
+          else if (!bCloseDlg && IsWindow(hwnd) &&
+                   (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDC_FINDPREV ||
+                    LOWORD(wParam) == IDACC_SELTONEXT || LOWORD(wParam) == IDACC_SELTOPREV))
+            FindDlg_ShowCount(hwnd,lpefr,bFindMarkAll);
           break;
 
 
@@ -5538,6 +6424,13 @@ INT_PTR CALLBACK EditFindReplaceDlgProcW(HWND hwnd,UINT umsg,WPARAM wParam,LPARA
       }
 
       return TRUE;
+
+
+    case WM_DESTROY:
+      lpefr = (LPEDITFINDREPLACE)GetWindowLongPtr(hwnd,DWLP_USER);
+      if (lpefr && IsWindow(lpefr->hwnd))
+        EditClearFindMarks(lpefr->hwnd);
+      return FALSE;
 
 
     case WM_SYSCOMMAND:
@@ -5926,6 +6819,11 @@ BOOL EditReplaceAll(HWND hwnd,LPCEDITFINDREPLACE lpefr,BOOL bShowInfo)
     if (++iCount == 1)
       SendMessage(hwnd,SCI_BEGINUNDOACTION,0,0);
 
+    if ((ULONGLONG)SendMessage(hwnd,SCI_GETLENGTH,0,0) + 4096 > LG_EDITOR_MAX_DOC) {
+      MsgBox(MBWARN,IDS_ERR_DOC_LIMIT_EDIT);
+      break;
+    }
+
     SendMessage(hwnd,SCI_SETTARGETSTART,ttf.chrgText.cpMin,0);
     SendMessage(hwnd,SCI_SETTARGETEND,ttf.chrgText.cpMax,0);
     iReplacedLen = (int)SendMessage(hwnd,iReplaceMsg,(WPARAM)-1,(LPARAM)pszReplace2);
@@ -5968,6 +6866,96 @@ BOOL EditReplaceAll(HWND hwnd,LPCEDITFINDREPLACE lpefr,BOOL bShowInfo)
   LocalFree(pszReplace2);
   return TRUE;
 
+}
+
+
+//=============================================================================
+//
+//  EditCountMatches()
+//
+//  Same search loop as EditReplaceAll() without replacing. With bMark the
+//  matches are painted with SI_FIND_INDICATOR; the indicator is always
+//  cleared first. Returns the match count, or -1 for an empty pattern.
+//
+int EditCountMatches(HWND hwnd,LPCEDITFINDREPLACE lpefr,BOOL bMark)
+{
+  return EditCountMatchesEx(hwnd,lpefr,bMark,NULL);
+}
+
+// *piCurrent: 1-based index of the match that exactly equals the current
+// selection, 0 if the selection is not a match.
+int EditCountMatchesEx(HWND hwnd,LPCEDITFINDREPLACE lpefr,BOOL bMark,int *piCurrent)
+{
+  struct TextToFind ttf;
+  int iPos, iLen;
+  int iCount = 0;
+  int iSelStart = (int)SendMessage(hwnd,SCI_GETSELECTIONSTART,0,0);
+  int iSelEnd = (int)SendMessage(hwnd,SCI_GETSELECTIONEND,0,0);
+  if (piCurrent)
+    *piCurrent = 0;
+  char szFind2[512];
+  BOOL bRegexStartOfLine;
+
+  iLen = (int)SendMessage(hwnd,SCI_GETLENGTH,0,0);
+  SendMessage(hwnd,SCI_INDICSETSTYLE,SI_FIND_INDICATOR,INDIC_ROUNDBOX);
+  SendMessage(hwnd,SCI_INDICSETFORE,SI_FIND_INDICATOR,(LPARAM)RGB(0,160,255));
+  SendMessage(hwnd,SCI_INDICSETALPHA,SI_FIND_INDICATOR,90);
+  SendMessage(hwnd,SCI_INDICSETUNDER,SI_FIND_INDICATOR,1);
+  SendMessage(hwnd,SCI_SETINDICATORCURRENT,SI_FIND_INDICATOR,0);
+  SendMessage(hwnd,SCI_SETINDICATORVALUE,1,0);
+  SendMessage(hwnd,SCI_INDICATORCLEARRANGE,0,iLen);
+
+  lstrcpynA(szFind2,lpefr->szFind,COUNTOF(szFind2));
+  if (lpefr->bTransformBS)
+    TransformBackslashes(szFind2,(lpefr->fuFlags & SCFIND_REGEXP),
+      (UINT)SendMessage(hwnd,SCI_GETCODEPAGE,0,0));
+  if (lstrlenA(szFind2) == 0)
+    return -1;
+
+  bRegexStartOfLine = (lpefr->fuFlags & SCFIND_REGEXP) && szFind2[0] == '^';
+
+  ZeroMemory(&ttf,sizeof(ttf));
+  ttf.chrg.cpMin = 0;
+  ttf.chrg.cpMax = iLen;
+  ttf.lpstrText = szFind2;
+
+  BeginWaitCursor();
+  while (ttf.chrg.cpMin <= iLen &&
+         (iPos = (int)SendMessage(hwnd,SCI_FINDTEXT,lpefr->fuFlags,(LPARAM)&ttf)) != -1)
+  {
+    iCount++;
+    if (piCurrent && ttf.chrgText.cpMin == iSelStart && ttf.chrgText.cpMax == iSelEnd &&
+        iSelEnd > iSelStart)
+      *piCurrent = iCount;
+    if (iCount >= 100000)
+      break;
+    if (bMark && ttf.chrgText.cpMax > ttf.chrgText.cpMin)
+      SendMessage(hwnd,SCI_INDICATORFILLRANGE,ttf.chrgText.cpMin,
+                  ttf.chrgText.cpMax - ttf.chrgText.cpMin);
+
+    ttf.chrg.cpMin = ttf.chrgText.cpMax;
+    if (ttf.chrgText.cpMin == ttf.chrgText.cpMax) {
+      if (ttf.chrg.cpMin >= iLen)
+        break;
+      ttf.chrg.cpMin = (int)SendMessage(hwnd,SCI_POSITIONAFTER,ttf.chrg.cpMin,0);
+    }
+    if (bRegexStartOfLine) {
+      int iLine = (int)SendMessage(hwnd,SCI_LINEFROMPOSITION,(WPARAM)ttf.chrg.cpMin,0);
+      if ((int)SendMessage(hwnd,SCI_POSITIONFROMLINE,(WPARAM)iLine,0) != ttf.chrg.cpMin)
+        ttf.chrg.cpMin = (int)SendMessage(hwnd,SCI_POSITIONFROMLINE,(WPARAM)iLine+1,0);
+    }
+    if (ttf.chrg.cpMin >= iLen && ttf.chrgText.cpMin != ttf.chrgText.cpMax)
+      break;
+  }
+  EndWaitCursor();
+  return iCount;
+}
+
+
+void EditClearFindMarks(HWND hwnd)
+{
+  SendMessage(hwnd,SCI_SETINDICATORCURRENT,SI_FIND_INDICATOR,0);
+  SendMessage(hwnd,SCI_INDICATORCLEARRANGE,0,SendMessage(hwnd,SCI_GETLENGTH,0,0));
 }
 
 
@@ -6056,6 +7044,11 @@ BOOL EditReplaceAllInSelection(HWND hwnd,LPCEDITFINDREPLACE lpefr,BOOL bShowInfo
 
       if (++iCount == 1)
         SendMessage(hwnd,SCI_BEGINUNDOACTION,0,0);
+
+      if ((ULONGLONG)SendMessage(hwnd,SCI_GETLENGTH,0,0) + 4096 > LG_EDITOR_MAX_DOC) {
+        MsgBox(MBWARN,IDS_ERR_DOC_LIMIT_EDIT);
+        break;
+      }
 
       SendMessage(hwnd,SCI_SETTARGETSTART,ttf.chrgText.cpMin,0);
       SendMessage(hwnd,SCI_SETTARGETEND,ttf.chrgText.cpMax,0);
@@ -6850,7 +7843,7 @@ BOOL EditSortDlg(HWND hwnd,int *piSortFlags)
 extern BOOL bNoEncodingTags;
 extern int fNoFileVariables;
 
-BOOL FileVars_Init(char *lpData,DWORD cbData,LPFILEVARS lpfv) {
+BOOL FileVars_Init(char *lpData,SIZE_T cbData,LPFILEVARS lpfv) {
 
   int i;
   char tch[512];

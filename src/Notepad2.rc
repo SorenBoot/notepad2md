@@ -107,6 +107,7 @@ BEGIN
             MENUITEM "&Recode...\tF8",              IDM_ENCODING_RECODE
             MENUITEM SEPARATOR
             MENUITEM "&Default...",                 IDM_ENCODING_SETDEFAULT
+            MENUITEM "Smart Detection on &Open",    IDM_ENCODING_SMARTDETECT
         END
         POPUP "Line Endin&gs"
         BEGIN
@@ -163,6 +164,8 @@ BEGIN
             MENUITEM "&Split Lines\tCtrl+I",        IDM_EDIT_SPLITLINES
             MENUITEM "&Join Lines\tCtrl+J",         IDM_EDIT_JOINLINES
             MENUITEM "Join &Paragraphs\tCtrl+Shift+J", IDM_EDIT_JOINLINESEX
+            MENUITEM SEPARATOR
+            MENUITEM "&Filter Lines...\tCtrl+Alt+G", IDM_EDIT_FILTERLINES
         END
         POPUP "&Block"
         BEGIN
@@ -198,6 +201,27 @@ BEGIN
             MENUITEM "&Invert Case\tCtrl+Alt+U",    IDM_EDIT_INVERTCASE
             MENUITEM "Title &Case\tCtrl+Alt+I",     IDM_EDIT_TITLECASE
             MENUITEM "&Sentence Case\tCtrl+Alt+O",  IDM_EDIT_SENTENCECASE
+            POPUP "Na&ming Case"
+            BEGIN
+                MENUITEM "&camelCase",                  IDM_EDIT_CASE_CAMEL
+                MENUITEM "&PascalCase",                 IDM_EDIT_CASE_PASCAL
+                MENUITEM "&snake_case",                 IDM_EDIT_CASE_SNAKE
+                MENUITEM "&kebab-case",                 IDM_EDIT_CASE_KEBAB
+                MENUITEM "C&ONSTANT_CASE",              IDM_EDIT_CASE_CONSTANT
+            END
+            MENUITEM SEPARATOR
+            MENUITEM "Full Width to &Half Width",   IDM_EDIT_TOHALFWIDTH
+            MENUITEM "Half Width to Full &Width",   IDM_EDIT_TOFULLWIDTH
+            MENUITEM "Simplified to T&raditional",  IDM_EDIT_TOTRADITIONAL
+            MENUITEM "Traditional to Simplifie&d",  IDM_EDIT_TOSIMPLIFIED
+            POPUP "Unicode Nor&malize"
+            BEGIN
+                MENUITEM "NF&C",                        IDM_EDIT_NORM_NFC
+                MENUITEM "NF&D",                        IDM_EDIT_NORM_NFD
+                MENUITEM "NF&KC",                       IDM_EDIT_NORM_NFKC
+                MENUITEM "NFK&D",                       IDM_EDIT_NORM_NFKD
+            END
+            MENUITEM "Timestamp <-> D&ate",         IDM_EDIT_TIMESTAMP
             MENUITEM SEPARATOR
             MENUITEM "&Tabify Selection\tCtrl+Shift+T",
                                                     IDM_EDIT_CONVERTSPACES
@@ -229,12 +253,56 @@ BEGIN
             MENUITEM "Line Comment (&Toggle)\tCtrl+Q", IDM_EDIT_LINECOMMENT
             MENUITEM "Stream &Comment\tCtrl+Shift+Q", IDM_EDIT_STREAMCOMMENT
             MENUITEM SEPARATOR
-            MENUITEM "URL &Encode\tCtrl+Shift+E",   IDM_EDIT_URLENCODE
-            MENUITEM "URL &Decode\tCtrl+Shift+R",   IDM_EDIT_URLDECODE
+            POPUP "Encode / &Decode"
+            BEGIN
+                MENUITEM "URL &Encode (Component)\tCtrl+Shift+E",
+                                                        IDM_EDIT_URLENCODE
+                MENUITEM "URL Encode (&Full URL)",      IDM_EDIT_URLENCODEFULL
+                MENUITEM "URL &Decode\tCtrl+Shift+R",   IDM_EDIT_URLDECODE
+                MENUITEM SEPARATOR
+                MENUITEM "&Base64 Encode (UTF-8)",      IDM_EDIT_BASE64ENC_UTF8
+                MENUITEM "Base64 Encode (ANSI/GBK)",    IDM_EDIT_BASE64ENC_ANSI
+                MENUITEM "Base64 URL-Safe Encode",      IDM_EDIT_BASE64ENC_URL
+                MENUITEM "Base64 Dec&ode",              IDM_EDIT_BASE64DEC
+                MENUITEM SEPARATOR
+                MENUITEM "Unicode Escape \\uXXXX (&JS)", IDM_EDIT_UESC_JS
+                MENUITEM "Unicode Escape \\u{...} (ES&6)", IDM_EDIT_UESC_ES6
+                MENUITEM "Unicode Escape \\U (&Python)", IDM_EDIT_UESC_PY
+                MENUITEM "Unicode Escape &&#x..;",      IDM_EDIT_UESC_HTML
+                MENUITEM "Unicode U&nescape (All Forms)", IDM_EDIT_UUNESCAPE
+                MENUITEM SEPARATOR
+                MENUITEM "&HTML Entity Encode",         IDM_EDIT_HTMLENC
+                MENUITEM "HTML Entity Encode (&Incl. Non-ASCII)",
+                                                        IDM_EDIT_HTMLENC_ALL
+                MENUITEM "HTML Entity Decode",          IDM_EDIT_HTMLDEC
+                MENUITEM SEPARATOR
+                MENUITEM "&C Escape\tCtrl+Alt+E",       IDM_EDIT_ESCAPECCHARS
+                MENUITEM "C &Unescape\tCtrl+Alt+R",     IDM_EDIT_UNESCAPECCHARS
+                MENUITEM SEPARATOR
+                POPUP "&Text to Hex Bytes"
+                BEGIN
+                    MENUITEM "&UTF-8",                  IDM_EDIT_HEXENC_UTF8
+                    MENUITEM "&ANSI",                   IDM_EDIT_HEXENC_ANSI
+                    MENUITEM "UTF-16&LE",               IDM_EDIT_HEXENC_UTF16
+                END
+                POPUP "He&x Bytes to Text"
+                BEGIN
+                    MENUITEM "&UTF-8",                  IDM_EDIT_HEXDEC_UTF8
+                    MENUITEM "&ANSI",                   IDM_EDIT_HEXDEC_ANSI
+                    MENUITEM "UTF-16&LE",               IDM_EDIT_HEXDEC_UTF16
+                END
+                MENUITEM SEPARATOR
+                MENUITEM "&Repair Mojibake...",         IDM_EDIT_MOJIBAKE
+                MENUITEM "Hash / Di&gest...",           IDM_EDIT_DIGEST
+            END
             MENUITEM SEPARATOR
-            MENUITEM "Esca&pe C Chars\tCtrl+Alt+E", IDM_EDIT_ESCAPECCHARS
-            MENUITEM "&Unescape C Chars\tCtrl+Alt+R",
-                                                    IDM_EDIT_UNESCAPECCHARS
+            MENUITEM "Add Space Between CJK and &Latin", IDM_EDIT_CJKSPACING
+            MENUITEM "Punctuation to Chi&nese",     IDM_EDIT_PUNCT_ZH
+            MENUITEM "Punctuation to En&glish",     IDM_EDIT_PUNCT_EN
+            MENUITEM SEPARATOR
+            MENUITEM "Re&move Invisible Characters", IDM_EDIT_REMOVEINVISIBLE
+            MENUITEM "NBSP / Full-Width Space to Space", IDM_EDIT_NBSPTOSPACE
+            MENUITEM "Next Invalid &UTF-8 Byte",    IDM_EDIT_NEXTINVALIDUTF8
             MENUITEM SEPARATOR
             MENUITEM "C&har To Hex\tCtrl+Alt+X",    IDM_EDIT_CHAR2HEX
             MENUITEM "Hex To Cha&r\tCtrl+Alt+C",    IDM_EDIT_HEX2CHAR
@@ -265,11 +333,26 @@ BEGIN
                                                 IDM_FORMAT_MINIFY
         MENUITEM "&Validate Only\tCtrl+Alt+V", IDM_FORMAT_VALIDATE
     END
-    POPUP "&View"
+    POPUP "Mar&kdown"
     BEGIN
         MENUITEM "Markdown Pre&view\tCtrl+Alt+M", IDM_VIEW_MDPREVIEW
-        MENUITEM "&Outline\tCtrl+Alt+O",     IDM_VIEW_OUTLINE
+        MENUITEM "&Outline\tCtrl+Alt+L",        IDM_VIEW_OUTLINE
+        MENUITEM "&Dark Preview",               IDM_MD_DARKPREVIEW
         MENUITEM SEPARATOR
+        MENUITEM "&Align Table\tCtrl+Alt+A",    IDM_MD_ALIGNTABLE
+        MENUITEM "&CSV/TSV to Table",           IDM_MD_CSVTOTABLE
+        MENUITEM "Insert/Update &TOC",          IDM_MD_TOC
+        MENUITEM SEPARATOR
+        MENUITEM "Copy as &Rich Text\tCtrl+Shift+3", IDM_MD_COPYRICH
+        MENUITEM "&Export HTML...",             IDM_MD_EXPORTHTML
+        MENUITEM SEPARATOR
+        MENUITEM "Paste as &Link",              IDM_MD_PASTELINK
+        MENUITEM "Paste &Image",                IDM_MD_PASTEIMAGE
+        MENUITEM SEPARATOR
+        MENUITEM "Co&ntinue Lists on Enter",    IDM_MD_LISTCONTINUE
+    END
+    POPUP "&View"
+    BEGIN
         MENUITEM "&Syntax Scheme...\tF12",      IDM_VIEW_SCHEME
         MENUITEM "&2nd Default Scheme\tShift+F12", IDM_VIEW_USE2NDDEFAULT
         MENUITEM "&Customize Schemes...\tCtrl+F12", IDM_VIEW_SCHEMECONFIG
@@ -291,6 +374,8 @@ BEGIN
                                                 IDM_VIEW_HILITECURRENTLINE
         MENUITEM "Highlight Same &Word\tCtrl+Alt+W",
                                                 IDM_VIEW_HILITEWORD
+        MENUITEM "Mark Invisible C&haracters",  IDM_VIEW_SHOWINVISIBLE
+        MENUITEM "Word Count in Status Bar",    IDM_VIEW_SHOWWORDCOUNT
         MENUITEM SEPARATOR
         MENUITEM "Line &Numbers\tCtrl+Shift+N", IDM_VIEW_LINENUMBERS
         MENUITEM "Selection &Margin\tCtrl+Shift+M", IDM_VIEW_MARGIN
@@ -402,6 +487,8 @@ BEGIN
     "2",            CMD_WEBACTION2,         VIRTKEY, SHIFT, CONTROL,
                                                     NOINVERT
     "3",            CMD_EMBRACE,            VIRTKEY, CONTROL, NOINVERT
+    "3",            IDM_MD_COPYRICH,        VIRTKEY, SHIFT, CONTROL, NOINVERT
+    "A",            IDM_MD_ALIGNTABLE,      VIRTKEY, CONTROL, ALT, NOINVERT
     "4",            CMD_EMBRACE2,           VIRTKEY, CONTROL, NOINVERT
     "5",            CMD_EMBRACE3,           VIRTKEY, CONTROL, NOINVERT
     "6",            CMD_EMBRACE4,           VIRTKEY, CONTROL, NOINVERT
@@ -439,6 +526,7 @@ BEGIN
     "G",            IDM_EDIT_GOTOLINE,      VIRTKEY, CONTROL, NOINVERT
     "G",            IDM_VIEW_SHOWINDENTGUIDES, VIRTKEY, SHIFT, CONTROL,
                                                     NOINVERT
+    "G",            IDM_EDIT_FILTERLINES,   VIRTKEY, CONTROL, ALT, NOINVERT
     "H",            IDM_EDIT_REPLACE,       VIRTKEY, CONTROL, NOINVERT
     "H",            IDM_FILE_RECENT,        VIRTKEY, ALT, NOINVERT
     "H",            IDM_VIEW_AUTOCLOSETAGS, VIRTKEY, SHIFT, CONTROL,
@@ -541,7 +629,6 @@ BEGIN
                                                     NOINVERT
     VK_F4,          IDM_EDIT_REPLACENEXT,   VIRTKEY, NOINVERT
     VK_F4,          IDM_FILE_NEW,           VIRTKEY, CONTROL, NOINVERT
-    VK_F4,          IDM_FILE_NEW,           VIRTKEY, CONTROL, NOINVERT
     VK_F5,          IDM_FILE_REVERT,        VIRTKEY, NOINVERT
     VK_F5,          IDM_EDIT_INSERT_SHORTDATE, VIRTKEY, CONTROL, NOINVERT
     VK_F5,          IDM_VIEW_CHANGENOTIFY,  VIRTKEY, ALT, NOINVERT
@@ -552,7 +639,7 @@ BEGIN
     VK_F6,          IDM_FILE_SAVECOPY,      VIRTKEY, CONTROL, NOINVERT
     VK_F7,          IDM_VIEW_SAVESETTINGSNOW, VIRTKEY, NOINVERT
     "M",            IDM_VIEW_MDPREVIEW,     VIRTKEY, CONTROL, ALT, NOINVERT
-    "O",            IDM_VIEW_OUTLINE,       VIRTKEY, CONTROL, ALT, NOINVERT
+    "L",            IDM_VIEW_OUTLINE,       VIRTKEY, CONTROL, ALT, NOINVERT
     VK_F7,          CMD_OPENINIFILE,        VIRTKEY, CONTROL, NOINVERT
     VK_F8,          IDM_ENCODING_RECODE,    VIRTKEY, NOINVERT
     VK_F8,          IDM_EDIT_INSERT_ENCODING, VIRTKEY, CONTROL, NOINVERT
@@ -667,6 +754,10 @@ BEGIN
     DEFPUSHBUTTON   "&Find Next",IDOK,215,7,50,14
     PUSHBUTTON      "Find &Previous",IDC_FINDPREV,215,24,50,14
     PUSHBUTTON      "Close",IDCANCEL,215,41,50,14
+    PUSHBUTTON      "Co&unt",IDC_FINDCOUNT,215,58,50,14
+    CONTROL         "&Mark all matches",IDC_FINDMARKALL,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,125,61,80,10
+    LTEXT           "",IDC_FINDCOUNTTEXT,125,73,88,8,SS_NOPREFIX
     CONTROL         "<a>Goto Replace (Ctrl+H)</a>",IDC_TOGGLEFINDREPLACE,
                     "SysLink",0x0,125,85,74,10
 END
@@ -703,6 +794,10 @@ BEGIN
     PUSHBUTTON      "Replace &All",IDC_REPLACEALL,215,58,50,14
     PUSHBUTTON      "In &Selection",IDC_REPLACEINSEL,215,75,50,14
     PUSHBUTTON      "Close",IDCANCEL,215,92,50,14
+    PUSHBUTTON      "Co&unt",IDC_FINDCOUNT,215,109,50,14
+    CONTROL         "&Mark all matches",IDC_FINDMARKALL,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,125,90,80,10
+    LTEXT           "",IDC_FINDCOUNTTEXT,125,102,88,8,SS_NOPREFIX
     CONTROL         "<a>Goto Find (Ctrl+F)</a>",IDC_TOGGLEFINDREPLACE,
                     "SysLink",0x0,125,114,74,10
 END
@@ -1163,9 +1258,10 @@ FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
     LTEXT           "Select source &encoding to reload file:",IDC_STATIC,7,7,
                     119,8
+    EDITTEXT        IDC_ENCODINGFILTER,7,19,151,12,ES_AUTOHSCROLL
     CONTROL         "",IDC_ENCODINGLIST,"SysListView32",LVS_REPORT |
                     LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE |
-                    LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP,7,19,151,87
+                    LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP,7,34,151,72
     DEFPUSHBUTTON   "OK",IDOK,53,114,50,14,WS_DISABLED
     PUSHBUTTON      "Cancel",IDCANCEL,108,114,50,14
     SCROLLBAR       IDC_RESIZEGRIP4,7,118,10,10
@@ -1178,9 +1274,10 @@ CAPTION "Encoding"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
     LTEXT           "Select current file &encoding:",IDC_STATIC,7,7,90,8
+    EDITTEXT        IDC_ENCODINGFILTER,7,19,151,12,ES_AUTOHSCROLL
     CONTROL         "",IDC_ENCODINGLIST,"SysListView32",LVS_REPORT |
                     LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE |
-                    LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP,7,19,151,87
+                    LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP,7,34,151,72
     DEFPUSHBUTTON   "OK",IDOK,53,114,50,14,WS_DISABLED
     PUSHBUTTON      "Cancel",IDCANCEL,108,114,50,14
     SCROLLBAR       IDC_RESIZEGRIP4,7,118,10,10
@@ -1202,6 +1299,66 @@ BEGIN
                     BS_AUTORADIOBUTTON,7,55,100,10
     DEFPUSHBUTTON   "OK",IDOK,127,7,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,127,24,50,14
+END
+
+IDD_FILTERLINES DIALOGEX 0, 0, 220, 92
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION |
+    WS_SYSMENU
+CAPTION "Filter Lines"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    LTEXT           "&Pattern:",IDC_STATIC,7,7,150,8
+    EDITTEXT        IDC_TC_FILTERTEXT,7,18,150,14,ES_AUTOHSCROLL
+    CONTROL         "&Regular expression.",IDC_TC_FILTERREGEX,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,7,38,140,10
+    CONTROL         "Match &case.",IDC_TC_FILTERCASE,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,7,50,140,10
+    CONTROL         "&Keep matching lines.",IDC_TC_FILTERKEEP,"Button",
+                    BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,7,66,140,10
+    CONTROL         "Remo&ve matching lines.",IDC_TC_FILTERREMOVE,"Button",
+                    BS_AUTORADIOBUTTON,7,78,140,10
+    DEFPUSHBUTTON   "OK",IDOK,163,7,50,14,WS_GROUP
+    PUSHBUTTON      "Cancel",IDCANCEL,163,24,50,14
+END
+
+IDD_MOJIBAKE DIALOGEX 0, 0, 260, 171
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION |
+    WS_SYSMENU
+CAPTION "Repair Mojibake"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    LTEXT           "Text was &decoded as:",IDC_STATIC,7,7,120,8
+    COMBOBOX        IDC_TC_MOJIWRONG,7,18,120,120,CBS_DROPDOWNLIST |
+                    WS_VSCROLL | WS_TABSTOP
+    LTEXT           "&Actual encoding:",IDC_STATIC,133,7,120,8
+    COMBOBOX        IDC_TC_MOJIRIGHT,133,18,120,120,CBS_DROPDOWNLIST |
+                    WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Preview:",IDC_STATIC,7,38,120,8
+    EDITTEXT        IDC_TC_MOJIPREVIEW,7,49,246,94,ES_MULTILINE |
+                    ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL
+    DEFPUSHBUTTON   "OK",IDOK,147,150,50,14
+    PUSHBUTTON      "Cancel",IDCANCEL,203,150,50,14
+END
+
+IDD_DIGEST DIALOGEX 0, 0, 300, 112
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION |
+    WS_SYSMENU
+CAPTION "Hash / Digest"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    LTEXT           "&Bytes:",IDC_STATIC,7,9,40,8
+    COMBOBOX        IDC_TC_DIGESTCP,50,7,150,100,CBS_DROPDOWNLIST |
+                    WS_VSCROLL | WS_TABSTOP
+    LTEXT           "MD5:",IDC_STATIC,7,30,40,8
+    EDITTEXT        IDC_TC_MD5,50,28,190,14,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "Copy",IDC_TC_COPYMD5,245,28,48,14
+    LTEXT           "SHA1:",IDC_STATIC,7,50,40,8
+    EDITTEXT        IDC_TC_SHA1,50,48,190,14,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "Copy",IDC_TC_COPYSHA1,245,48,48,14
+    LTEXT           "SHA256:",IDC_STATIC,7,70,40,8
+    EDITTEXT        IDC_TC_SHA256,50,68,190,14,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "Copy",IDC_TC_COPYSHA256,245,68,48,14
+    DEFPUSHBUTTON   "Close",IDCANCEL,243,91,50,14
 END
 
 
@@ -1686,6 +1843,10 @@ END
 STRINGTABLE
 BEGIN
     61072                   "C;Chinese Simplified (GB18030);GB18030"
+    61073                   "A9;Unicode (UTF-32 LE BOM);UTF-32 BOM"
+    61074                   "AA;Unicode (UTF-32 BE BOM);UTF-32 BE BOM"
+    61075                   "AB;Unicode (UTF-32 LE);UTF-32"
+    61076                   "AC;Unicode (UTF-32 BE);UTF-32 BE"
 END
 
 STRINGTABLE
@@ -1944,6 +2105,58 @@ BEGIN
     IDS_UPDATE_LATEST       "You are running the latest version, %s."
     IDS_UPDATE_FAILED       "Could not reach GitHub.\n\nCheck your network connection and try again."
     IDS_UPDATE_NO_NOTES     "(no release notes)"
+    IDS_TC_LOSSY            "Some characters in the result cannot be represented in the current encoding and will be replaced.\n\nReplace anyway?"
+    IDS_TC_ERROR            "The text was not changed.\n\n%s"
+    IDS_TC_FILTERCOUNT      "%i line(s) removed."
+    IDS_TC_DIGEST_ASSAVED   "Document bytes as saved"
+    IDS_TC_ERR_NOMEM        "Out of memory."
+    IDS_TC_ERR_ARG          "Invalid argument."
+    IDS_TC_ERR_CODEPAGE     "The code page is not available."
+    IDS_TC_ERR_BAD_BASE64   "The text is not valid Base64."
+    IDS_TC_ERR_BINARY       "The decoded data is binary, not text."
+    IDS_TC_ERR_BAD_HEX      "The text contains characters that are not hex digits."
+    IDS_TC_ERR_ODD_HEX      "The number of hex digits is odd."
+    IDS_TC_ERR_UNMAPPABLE   "The text was not decoded with the selected encoding."
+    IDS_TC_ERR_INVALID_SEQ  "The bytes are not valid in the target encoding."
+    IDS_TC_ERR_UNSUPPORTED  "This feature is not supported by the operating system."
+    IDS_SI_COUNT_DOC        "%s words  %s chars"
+    IDS_SI_COUNT_SEL        "Sel: %s words  %s chars"
+    IDS_SI_COUNT_SKIPPED    "Too large to count"
+    IDS_SI_EOL_MIXED        "Mixed %s"
+    IDS_SI_EOL_ASKCONVERT   "This document has mixed line endings:\n\nCR+LF: %i\nLF: %i\nCR: %i\n\nConvert all line endings to %s?"
+    IDS_SI_FINDCOUNT        "%s matches"
+    IDS_SI_FINDNONE         "No matches"
+    IDS_SI_INVISIBLE_REMOVED "%i invisible characters removed."
+    IDS_SI_INVISIBLE_NONE   "No invisible characters found."
+    IDS_SI_UTF8_NONE        "No invalid UTF-8 bytes found."
+    IDS_SI_UTF8_NOTUTF8     "This command only works on UTF-8 documents."
+    IDS_SI_INVALIDBYTE      "invalid byte"
+    IDS_SI_NUMSTATS         "   Sum %s  Avg %s  Count %s"
+    IDS_SI_FINDPOS          "Match %s of %s"
+    IDS_WARN_BINARYFILE     "%s looks like a binary file. Open it as text anyway?"
+    IDS_ENC_LOWCONF         "?"
+    IDS_ENCODING_RECENT     "Recent: "
+    IDS_ERR_DATALOSS        "Encoding %s cannot represent these characters:\n\n%s\n\nYes: save as UTF-8 instead\nNo: save with placeholders\nCancel: do not save"
+    IDS_ERR_DATALOSS_COUNT  "\n(%d in total, first on line %d)"
+    IDS_MD_NOTABLE          "The caret is not inside a Markdown table (header row plus |---| row)."
+    IDS_MD_NOCSV            "The selection does not look like CSV/TSV data."
+    IDS_MD_HTMLFILTER       "HTML Files (*.html;*.htm)|*.html;*.htm|All Files (*.*)|*.*||"
+    IDS_MD_SAVEFIRST        "Save the document first. Images go to an assets folder next to it."
+    IDS_MD_NOIMAGE          "The clipboard does not contain an image."
+    IDS_ERR_FILE_INCOMPLETE "The file ends with %u byte(s) that do not form a complete character (UTF-16 or UTF-32).\nIt was not opened, and the original file has not been modified."
+    IDS_ERR_LOAD_MEMORY     "Not enough memory to open this file.\nThe file was not opened and has not been modified."
+    IDS_ERR_FILE_READBACK   "The file was read, but the editor could not hold all of its text.\nIt was not opened and has not been modified."
+    IDS_WARN_SAVEEMPTY      "The document is empty, but the file on disk is not.\nSaving now will erase all of its contents. Continue?"
+    IDS_PLAINTEXT_ASK       "This file is %s. It is too large for syntax highlighting and will open in plain text mode: the syntax lexer, Markdown preview and outline will be disabled.\n\nContinue?"
+    IDS_ERR_DOC_TOOLARGE    "The document would need %s. Scintilla (this editor's text engine) stores positions in 32 bits and cannot hold 2 GB or more of text.\nThe file was not opened and has not been modified."
+    IDS_PLAINTEXT_NOPREVIEW "Markdown preview is not available in plain text mode for very large files."
+    IDS_PLAINTEXT_NOOUTLINE "The outline is not available in plain text mode for very large files."
+    IDS_PLAINTEXT_NOMD      "Markdown tools are not available in plain text mode for very large files."
+    IDS_PLAINTEXT_COUNT     "Plain text mode"
+    IDS_ERR_DOC_LIMIT_EDIT  "This operation would push the document past the editor's 2 GB text limit.\nThe operation was stopped."
+    IDS_ERR_SAVE_MEMORY     "Not enough memory to save the document.\nThe file on disk has not been modified."
+    IDS_ERR_SAVE_LIMIT      "The selected encoding needs more than 2 GB of output in one pass.\nSave as UTF-8 or UTF-16, or use a smaller document. The file on disk has not been modified."
+    IDS_ERR_CONVERT_MEMORY  "Not enough memory to convert this document.\nThe document has been left unchanged."
 END
 
 #endif    // English (U.S.) resources
@@ -2044,6 +2257,7 @@ BEGIN
             MENUITEM "重新编码(&R)...\tF8",              IDM_ENCODING_RECODE
             MENUITEM SEPARATOR
             MENUITEM "默认(&D)...",                 IDM_ENCODING_SETDEFAULT
+            MENUITEM "打开时智能识别编码(&I)",      IDM_ENCODING_SMARTDETECT
         END
         POPUP "换行符(&G)"
         BEGIN
@@ -2100,6 +2314,8 @@ BEGIN
             MENUITEM "拆分行(&S)\tCtrl+I",        IDM_EDIT_SPLITLINES
             MENUITEM "合并行(&J)\tCtrl+J",         IDM_EDIT_JOINLINES
             MENUITEM "合并段落(&P)\tCtrl+Shift+J", IDM_EDIT_JOINLINESEX
+            MENUITEM SEPARATOR
+            MENUITEM "过滤行(&F)...\tCtrl+Alt+G",   IDM_EDIT_FILTERLINES
         END
         POPUP "块(&B)"
         BEGIN
@@ -2135,6 +2351,27 @@ BEGIN
             MENUITEM "反转大小写(&I)\tCtrl+Alt+U",    IDM_EDIT_INVERTCASE
             MENUITEM "首字母大写(&C)\tCtrl+Alt+I",     IDM_EDIT_TITLECASE
             MENUITEM "句首字母大写(&S)\tCtrl+Alt+O",  IDM_EDIT_SENTENCECASE
+            POPUP "命名风格(&N)"
+            BEGIN
+                MENUITEM "&camelCase",                  IDM_EDIT_CASE_CAMEL
+                MENUITEM "&PascalCase",                 IDM_EDIT_CASE_PASCAL
+                MENUITEM "&snake_case",                 IDM_EDIT_CASE_SNAKE
+                MENUITEM "&kebab-case",                 IDM_EDIT_CASE_KEBAB
+                MENUITEM "C&ONSTANT_CASE",              IDM_EDIT_CASE_CONSTANT
+            END
+            MENUITEM SEPARATOR
+            MENUITEM "全角转半角(&H)",              IDM_EDIT_TOHALFWIDTH
+            MENUITEM "半角转全角(&W)",              IDM_EDIT_TOFULLWIDTH
+            MENUITEM "简体转繁体(&R)",              IDM_EDIT_TOTRADITIONAL
+            MENUITEM "繁体转简体(&J)",              IDM_EDIT_TOSIMPLIFIED
+            POPUP "Unicode 规范化(&M)"
+            BEGIN
+                MENUITEM "NF&C",                        IDM_EDIT_NORM_NFC
+                MENUITEM "NF&D",                        IDM_EDIT_NORM_NFD
+                MENUITEM "NF&KC",                       IDM_EDIT_NORM_NFKC
+                MENUITEM "NFK&D",                       IDM_EDIT_NORM_NFKD
+            END
+            MENUITEM "时间戳 ↔ 日期(&A)",           IDM_EDIT_TIMESTAMP
             MENUITEM SEPARATOR
             MENUITEM "将选区转换为制表符(&T)\tCtrl+Shift+T",
                                                     IDM_EDIT_CONVERTSPACES
@@ -2166,12 +2403,56 @@ BEGIN
             MENUITEM "行注释(切换)(&T)\tCtrl+Q", IDM_EDIT_LINECOMMENT
             MENUITEM "流注释(&C)\tCtrl+Shift+Q", IDM_EDIT_STREAMCOMMENT
             MENUITEM SEPARATOR
-            MENUITEM "URL 编码(&E)\tCtrl+Shift+E",   IDM_EDIT_URLENCODE
-            MENUITEM "URL 解码(&D)\tCtrl+Shift+R",   IDM_EDIT_URLDECODE
+            POPUP "编码 / 解码(&D)"
+            BEGIN
+                MENUITEM "URL 编码（组件）(&E)\tCtrl+Shift+E",
+                                                        IDM_EDIT_URLENCODE
+                MENUITEM "URL 编码（完整网址）(&F)",    IDM_EDIT_URLENCODEFULL
+                MENUITEM "URL 解码(&D)\tCtrl+Shift+R",  IDM_EDIT_URLDECODE
+                MENUITEM SEPARATOR
+                MENUITEM "Base64 编码 (UTF-8)(&B)",     IDM_EDIT_BASE64ENC_UTF8
+                MENUITEM "Base64 编码 (ANSI/GBK)",      IDM_EDIT_BASE64ENC_ANSI
+                MENUITEM "Base64 URL 安全编码",         IDM_EDIT_BASE64ENC_URL
+                MENUITEM "Base64 解码(&O)",             IDM_EDIT_BASE64DEC
+                MENUITEM SEPARATOR
+                MENUITEM "Unicode 转义 \\uXXXX (JS)(&J)", IDM_EDIT_UESC_JS
+                MENUITEM "Unicode 转义 \\u{...} (ES6)(&6)", IDM_EDIT_UESC_ES6
+                MENUITEM "Unicode 转义 \\U (Python)(&P)", IDM_EDIT_UESC_PY
+                MENUITEM "Unicode 转义 &&#x..;",        IDM_EDIT_UESC_HTML
+                MENUITEM "Unicode 反转义（所有形式）(&N)", IDM_EDIT_UUNESCAPE
+                MENUITEM SEPARATOR
+                MENUITEM "HTML 实体编码(&H)",           IDM_EDIT_HTMLENC
+                MENUITEM "HTML 实体编码（含非 ASCII 字符）(&I)",
+                                                        IDM_EDIT_HTMLENC_ALL
+                MENUITEM "HTML 实体解码",               IDM_EDIT_HTMLDEC
+                MENUITEM SEPARATOR
+                MENUITEM "C 转义(&C)\tCtrl+Alt+E",      IDM_EDIT_ESCAPECCHARS
+                MENUITEM "C 反转义(&U)\tCtrl+Alt+R",    IDM_EDIT_UNESCAPECCHARS
+                MENUITEM SEPARATOR
+                POPUP "文本 → 十六进制(&T)"
+                BEGIN
+                    MENUITEM "&UTF-8",                  IDM_EDIT_HEXENC_UTF8
+                    MENUITEM "&ANSI",                   IDM_EDIT_HEXENC_ANSI
+                    MENUITEM "UTF-16&LE",               IDM_EDIT_HEXENC_UTF16
+                END
+                POPUP "十六进制 → 文本(&X)"
+                BEGIN
+                    MENUITEM "&UTF-8",                  IDM_EDIT_HEXDEC_UTF8
+                    MENUITEM "&ANSI",                   IDM_EDIT_HEXDEC_ANSI
+                    MENUITEM "UTF-16&LE",               IDM_EDIT_HEXDEC_UTF16
+                END
+                MENUITEM SEPARATOR
+                MENUITEM "修复乱码(&R)...",             IDM_EDIT_MOJIBAKE
+                MENUITEM "计算摘要(&G)...",             IDM_EDIT_DIGEST
+            END
             MENUITEM SEPARATOR
-            MENUITEM "转义 C 字符(&P)\tCtrl+Alt+E", IDM_EDIT_ESCAPECCHARS
-            MENUITEM "反转义 C 字符(&U)\tCtrl+Alt+R",
-                                                    IDM_EDIT_UNESCAPECCHARS
+            MENUITEM "中英文之间加空格(&K)",        IDM_EDIT_CJKSPACING
+            MENUITEM "标点转中文(&N)",              IDM_EDIT_PUNCT_ZH
+            MENUITEM "标点转英文(&G)",              IDM_EDIT_PUNCT_EN
+            MENUITEM SEPARATOR
+            MENUITEM "删除不可见字符(&M)",          IDM_EDIT_REMOVEINVISIBLE
+            MENUITEM "不换行空格/全角空格转普通空格", IDM_EDIT_NBSPTOSPACE
+            MENUITEM "下一个无效 UTF-8 字节(&U)",   IDM_EDIT_NEXTINVALIDUTF8
             MENUITEM SEPARATOR
             MENUITEM "字符转十六进制(&H)\tCtrl+Alt+X",    IDM_EDIT_CHAR2HEX
             MENUITEM "十六进制转字符(&R)\tCtrl+Alt+C",    IDM_EDIT_HEX2CHAR
@@ -2201,11 +2482,26 @@ BEGIN
         MENUITEM "压缩为最小(&M)\tCtrl+Alt+Shift+F",  IDM_FORMAT_MINIFY
         MENUITEM "仅校验语法(&V)\tCtrl+Alt+V",     IDM_FORMAT_VALIDATE
     END
-    POPUP "查看(&V)"
+    POPUP "Markdown(&K)"
     BEGIN
         MENUITEM "Markdown 预览(&V)\tCtrl+Alt+M", IDM_VIEW_MDPREVIEW
-        MENUITEM "大纲(&O)\tCtrl+Alt+O",     IDM_VIEW_OUTLINE
+        MENUITEM "大纲(&O)\tCtrl+Alt+L",           IDM_VIEW_OUTLINE
+        MENUITEM "深色预览(&D)",                   IDM_MD_DARKPREVIEW
         MENUITEM SEPARATOR
+        MENUITEM "对齐表格(&A)\tCtrl+Alt+A",       IDM_MD_ALIGNTABLE
+        MENUITEM "CSV/TSV 转表格(&C)",            IDM_MD_CSVTOTABLE
+        MENUITEM "插入/更新目录(&T)",              IDM_MD_TOC
+        MENUITEM SEPARATOR
+        MENUITEM "复制为富文本(&R)\tCtrl+Shift+3", IDM_MD_COPYRICH
+        MENUITEM "导出 HTML(&E)...",               IDM_MD_EXPORTHTML
+        MENUITEM SEPARATOR
+        MENUITEM "粘贴为链接(&L)",                 IDM_MD_PASTELINK
+        MENUITEM "粘贴图片(&I)",                   IDM_MD_PASTEIMAGE
+        MENUITEM SEPARATOR
+        MENUITEM "列表自动续写(&N)",               IDM_MD_LISTCONTINUE
+    END
+    POPUP "查看(&V)"
+    BEGIN
         MENUITEM "语法方案(&S)...\tF12",      IDM_VIEW_SCHEME
         MENUITEM "第二默认方案(&2)\tShift+F12", IDM_VIEW_USE2NDDEFAULT
         MENUITEM "自定义方案(&C)...\tCtrl+F12", IDM_VIEW_SCHEMECONFIG
@@ -2227,6 +2523,8 @@ BEGIN
                                                 IDM_VIEW_HILITECURRENTLINE
         MENUITEM "高亮相同词(&W)\tCtrl+Alt+W",
                                                 IDM_VIEW_HILITEWORD
+        MENUITEM "标记不可见字符(&K)",          IDM_VIEW_SHOWINVISIBLE
+        MENUITEM "状态栏字数统计",              IDM_VIEW_SHOWWORDCOUNT
         MENUITEM SEPARATOR
         MENUITEM "行号(&N)\tCtrl+Shift+N", IDM_VIEW_LINENUMBERS
         MENUITEM "选择边距(&M)\tCtrl+Shift+M", IDM_VIEW_MARGIN
@@ -2338,6 +2636,8 @@ BEGIN
     "2",            CMD_WEBACTION2,         VIRTKEY, SHIFT, CONTROL,
                                                     NOINVERT
     "3",            CMD_EMBRACE,            VIRTKEY, CONTROL, NOINVERT
+    "3",            IDM_MD_COPYRICH,        VIRTKEY, SHIFT, CONTROL, NOINVERT
+    "A",            IDM_MD_ALIGNTABLE,      VIRTKEY, CONTROL, ALT, NOINVERT
     "4",            CMD_EMBRACE2,           VIRTKEY, CONTROL, NOINVERT
     "5",            CMD_EMBRACE3,           VIRTKEY, CONTROL, NOINVERT
     "6",            CMD_EMBRACE4,           VIRTKEY, CONTROL, NOINVERT
@@ -2375,6 +2675,7 @@ BEGIN
     "G",            IDM_EDIT_GOTOLINE,      VIRTKEY, CONTROL, NOINVERT
     "G",            IDM_VIEW_SHOWINDENTGUIDES, VIRTKEY, SHIFT, CONTROL,
                                                     NOINVERT
+    "G",            IDM_EDIT_FILTERLINES,   VIRTKEY, CONTROL, ALT, NOINVERT
     "H",            IDM_EDIT_REPLACE,       VIRTKEY, CONTROL, NOINVERT
     "H",            IDM_FILE_RECENT,        VIRTKEY, ALT, NOINVERT
     "H",            IDM_VIEW_AUTOCLOSETAGS, VIRTKEY, SHIFT, CONTROL,
@@ -2477,7 +2778,6 @@ BEGIN
                                                     NOINVERT
     VK_F4,          IDM_EDIT_REPLACENEXT,   VIRTKEY, NOINVERT
     VK_F4,          IDM_FILE_NEW,           VIRTKEY, CONTROL, NOINVERT
-    VK_F4,          IDM_FILE_NEW,           VIRTKEY, CONTROL, NOINVERT
     VK_F5,          IDM_FILE_REVERT,        VIRTKEY, NOINVERT
     VK_F5,          IDM_EDIT_INSERT_SHORTDATE, VIRTKEY, CONTROL, NOINVERT
     VK_F5,          IDM_VIEW_CHANGENOTIFY,  VIRTKEY, ALT, NOINVERT
@@ -2488,7 +2788,7 @@ BEGIN
     VK_F6,          IDM_FILE_SAVECOPY,      VIRTKEY, CONTROL, NOINVERT
     VK_F7,          IDM_VIEW_SAVESETTINGSNOW, VIRTKEY, NOINVERT
     "M",            IDM_VIEW_MDPREVIEW,     VIRTKEY, CONTROL, ALT, NOINVERT
-    "O",            IDM_VIEW_OUTLINE,       VIRTKEY, CONTROL, ALT, NOINVERT
+    "L",            IDM_VIEW_OUTLINE,       VIRTKEY, CONTROL, ALT, NOINVERT
     VK_F7,          CMD_OPENINIFILE,        VIRTKEY, CONTROL, NOINVERT
     VK_F8,          IDM_ENCODING_RECODE,    VIRTKEY, NOINVERT
     VK_F8,          IDM_EDIT_INSERT_ENCODING, VIRTKEY, CONTROL, NOINVERT
@@ -2603,6 +2903,10 @@ BEGIN
     DEFPUSHBUTTON   "查找下一个(&N)",IDOK,215,7,50,14
     PUSHBUTTON      "查找上一个(&P)",IDC_FINDPREV,215,24,50,14
     PUSHBUTTON      "关闭",IDCANCEL,215,41,50,14
+    PUSHBUTTON      "计数(&U)",IDC_FINDCOUNT,215,58,50,14
+    CONTROL         "标记所有匹配(&M)",IDC_FINDMARKALL,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,125,61,80,10
+    LTEXT           "",IDC_FINDCOUNTTEXT,125,73,88,8,SS_NOPREFIX
     CONTROL         "<a>转到替换 (Ctrl+H)</a>",IDC_TOGGLEFINDREPLACE,
                     "SysLink",0x0,125,85,74,10
 END
@@ -2639,6 +2943,10 @@ BEGIN
     PUSHBUTTON      "全部替换(&A)",IDC_REPLACEALL,215,58,50,14
     PUSHBUTTON      "在选区内(&S)",IDC_REPLACEINSEL,215,75,50,14
     PUSHBUTTON      "关闭",IDCANCEL,215,92,50,14
+    PUSHBUTTON      "计数(&U)",IDC_FINDCOUNT,215,109,50,14
+    CONTROL         "标记所有匹配(&M)",IDC_FINDMARKALL,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,125,90,80,10
+    LTEXT           "",IDC_FINDCOUNTTEXT,125,102,88,8,SS_NOPREFIX
     CONTROL         "<a>转到查找 (Ctrl+F)</a>",IDC_TOGGLEFINDREPLACE,
                     "SysLink",0x0,125,114,74,10
 END
@@ -3099,9 +3407,10 @@ FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
     LTEXT           "选择用于重新加载文件的源编码(&E)：",IDC_STATIC,7,7,
                     119,8
+    EDITTEXT        IDC_ENCODINGFILTER,7,19,151,12,ES_AUTOHSCROLL
     CONTROL         "",IDC_ENCODINGLIST,"SysListView32",LVS_REPORT |
                     LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE |
-                    LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP,7,19,151,87
+                    LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP,7,34,151,72
     DEFPUSHBUTTON   "确定",IDOK,53,114,50,14,WS_DISABLED
     PUSHBUTTON      "取消",IDCANCEL,108,114,50,14
     SCROLLBAR       IDC_RESIZEGRIP4,7,118,10,10
@@ -3114,9 +3423,10 @@ CAPTION "编码"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
     LTEXT           "选择当前文件编码(&E)：",IDC_STATIC,7,7,90,8
+    EDITTEXT        IDC_ENCODINGFILTER,7,19,151,12,ES_AUTOHSCROLL
     CONTROL         "",IDC_ENCODINGLIST,"SysListView32",LVS_REPORT |
                     LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE |
-                    LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP,7,19,151,87
+                    LVS_NOCOLUMNHEADER | WS_BORDER | WS_TABSTOP,7,34,151,72
     DEFPUSHBUTTON   "确定",IDOK,53,114,50,14,WS_DISABLED
     PUSHBUTTON      "取消",IDCANCEL,108,114,50,14
     SCROLLBAR       IDC_RESIZEGRIP4,7,118,10,10
@@ -3138,6 +3448,66 @@ BEGIN
                     BS_AUTORADIOBUTTON,7,55,100,10
     DEFPUSHBUTTON   "确定",IDOK,127,7,50,14
     PUSHBUTTON      "取消",IDCANCEL,127,24,50,14
+END
+
+IDD_FILTERLINES DIALOGEX 0, 0, 220, 92
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION |
+    WS_SYSMENU
+CAPTION "过滤行"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    LTEXT           "匹配内容(&P)：",IDC_STATIC,7,7,150,8
+    EDITTEXT        IDC_TC_FILTERTEXT,7,18,150,14,ES_AUTOHSCROLL
+    CONTROL         "正则表达式(&R)",IDC_TC_FILTERREGEX,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,7,38,140,10
+    CONTROL         "区分大小写(&C)",IDC_TC_FILTERCASE,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,7,50,140,10
+    CONTROL         "保留匹配的行(&K)",IDC_TC_FILTERKEEP,"Button",
+                    BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,7,66,140,10
+    CONTROL         "删除匹配的行(&V)",IDC_TC_FILTERREMOVE,"Button",
+                    BS_AUTORADIOBUTTON,7,78,140,10
+    DEFPUSHBUTTON   "确定",IDOK,163,7,50,14,WS_GROUP
+    PUSHBUTTON      "取消",IDCANCEL,163,24,50,14
+END
+
+IDD_MOJIBAKE DIALOGEX 0, 0, 260, 171
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION |
+    WS_SYSMENU
+CAPTION "修复乱码"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    LTEXT           "文本被误按此编码解读(&D)：",IDC_STATIC,7,7,120,8
+    COMBOBOX        IDC_TC_MOJIWRONG,7,18,120,120,CBS_DROPDOWNLIST |
+                    WS_VSCROLL | WS_TABSTOP
+    LTEXT           "实际编码(&A)：",IDC_STATIC,133,7,120,8
+    COMBOBOX        IDC_TC_MOJIRIGHT,133,18,120,120,CBS_DROPDOWNLIST |
+                    WS_VSCROLL | WS_TABSTOP
+    LTEXT           "预览：",IDC_STATIC,7,38,120,8
+    EDITTEXT        IDC_TC_MOJIPREVIEW,7,49,246,94,ES_MULTILINE |
+                    ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL
+    DEFPUSHBUTTON   "确定",IDOK,147,150,50,14
+    PUSHBUTTON      "取消",IDCANCEL,203,150,50,14
+END
+
+IDD_DIGEST DIALOGEX 0, 0, 300, 112
+STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION |
+    WS_SYSMENU
+CAPTION "计算摘要"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    LTEXT           "字节编码(&B)：",IDC_STATIC,7,9,40,8
+    COMBOBOX        IDC_TC_DIGESTCP,50,7,150,100,CBS_DROPDOWNLIST |
+                    WS_VSCROLL | WS_TABSTOP
+    LTEXT           "MD5：",IDC_STATIC,7,30,40,8
+    EDITTEXT        IDC_TC_MD5,50,28,190,14,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "复制",IDC_TC_COPYMD5,245,28,48,14
+    LTEXT           "SHA1：",IDC_STATIC,7,50,40,8
+    EDITTEXT        IDC_TC_SHA1,50,48,190,14,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "复制",IDC_TC_COPYSHA1,245,48,48,14
+    LTEXT           "SHA256：",IDC_STATIC,7,70,40,8
+    EDITTEXT        IDC_TC_SHA256,50,68,190,14,ES_AUTOHSCROLL | ES_READONLY
+    PUSHBUTTON      "复制",IDC_TC_COPYSHA256,245,68,48,14
+    DEFPUSHBUTTON   "关闭",IDCANCEL,243,91,50,14
 END
 
 
@@ -3623,6 +3993,10 @@ END
 STRINGTABLE
 BEGIN
     61072                   "C;简体中文 (GB18030);GB18030"
+    61073                   "A9;Unicode (UTF-32 LE BOM);UTF-32 BOM"
+    61074                   "AA;Unicode (UTF-32 BE BOM);UTF-32 BE BOM"
+    61075                   "AB;Unicode (UTF-32 LE);UTF-32"
+    61076                   "AC;Unicode (UTF-32 BE);UTF-32 BE"
 END
 
 STRINGTABLE
@@ -3882,6 +4256,58 @@ BEGIN
     IDS_UPDATE_LATEST       "已是最新版本 %s。"
     IDS_UPDATE_FAILED       "无法连接 GitHub。\n\n请检查网络连接后重试。"
     IDS_UPDATE_NO_NOTES     "（该版本没有发布说明）"
+    IDS_TC_LOSSY            "结果中有字符无法用当前编码表示，替换后这些字符会丢失。\n\n仍然替换吗？"
+    IDS_TC_ERROR            "文本未作修改。\n\n%s"
+    IDS_TC_FILTERCOUNT      "已删除 %i 行。"
+    IDS_TC_DIGEST_ASSAVED   "按保存时的文档字节"
+    IDS_TC_ERR_NOMEM        "内存不足。"
+    IDS_TC_ERR_ARG          "参数无效。"
+    IDS_TC_ERR_CODEPAGE     "该代码页不可用。"
+    IDS_TC_ERR_BAD_BASE64   "文本不是有效的 Base64。"
+    IDS_TC_ERR_BINARY       "解码结果是二进制数据，不是文本。"
+    IDS_TC_ERR_BAD_HEX      "文本中有不是十六进制数字的字符。"
+    IDS_TC_ERR_ODD_HEX      "十六进制数字的个数是奇数。"
+    IDS_TC_ERR_UNMAPPABLE   "这段文本不是按所选编码解读出来的。"
+    IDS_TC_ERR_INVALID_SEQ  "这些字节在实际编码下无效。"
+    IDS_TC_ERR_UNSUPPORTED  "操作系统不支持此功能。"
+    IDS_SI_COUNT_DOC        "%s 字  %s 字符"
+    IDS_SI_COUNT_SEL        "选区：%s 字  %s 字符"
+    IDS_SI_COUNT_SKIPPED    "文本过大，未统计"
+    IDS_SI_EOL_MIXED        "混合 %s"
+    IDS_SI_EOL_ASKCONVERT   "本文档的换行符不统一：\n\nCR+LF：%i\nLF：%i\nCR：%i\n\n全部转换为 %s 吗？"
+    IDS_SI_FINDCOUNT        "共 %s 处匹配"
+    IDS_SI_FINDNONE         "无匹配"
+    IDS_SI_INVISIBLE_REMOVED "已删除 %i 个不可见字符。"
+    IDS_SI_INVISIBLE_NONE   "没有找到不可见字符。"
+    IDS_SI_UTF8_NONE        "没有找到无效的 UTF-8 字节。"
+    IDS_SI_UTF8_NOTUTF8     "此命令只适用于 UTF-8 文档。"
+    IDS_SI_INVALIDBYTE      "无效字节"
+    IDS_SI_NUMSTATS         "   Σ %s  均 %s  个 %s"
+    IDS_SI_FINDPOS          "第 %s / %s 处"
+    IDS_WARN_BINARYFILE     "%s 看起来是二进制文件。仍要按文本打开吗？"
+    IDS_ENC_LOWCONF         "?"
+    IDS_ENCODING_RECENT     "最近："
+    IDS_ERR_DATALOSS        "编码 %s 无法表示以下字符：\n\n%s\n\n是：改用 UTF-8 保存\n否：替换为占位符后保存\n取消：不保存"
+    IDS_ERR_DATALOSS_COUNT  "\n（共 %d 处，第一处在第 %d 行）"
+    IDS_MD_NOTABLE          "光标不在 Markdown 表格内（需要表头行加 |---| 分隔行）。"
+    IDS_MD_NOCSV            "选中内容不像 CSV/TSV 数据。"
+    IDS_MD_HTMLFILTER       "HTML 文件 (*.html;*.htm)|*.html;*.htm|所有文件 (*.*)|*.*||"
+    IDS_MD_SAVEFIRST        "请先保存文档，图片会存到文档所在目录的 assets 文件夹里。"
+    IDS_MD_NOIMAGE          "剪贴板里没有图片。"
+    IDS_ERR_FILE_INCOMPLETE "文件末尾有 %u 个字节不构成完整字符（UTF-16 或 UTF-32）。\n为避免保存时丢失数据，未打开该文件，原文件未被修改。"
+    IDS_ERR_LOAD_MEMORY     "内存不足，无法打开该文件。\n未打开文件，原文件未被修改。"
+    IDS_ERR_FILE_READBACK   "文件已读入，但编辑器无法完整容纳其内容。\n未打开文件，原文件未被修改。"
+    IDS_WARN_SAVEEMPTY      "当前文档为空，但磁盘上的文件不是空的。\n继续保存会清空该文件的全部内容。是否继续？"
+    IDS_PLAINTEXT_ASK       "文件大小为 %s，超过语法高亮的安全范围。将以纯文本模式打开：语法高亮、Markdown 预览和大纲均会关闭。\n\n是否继续？"
+    IDS_ERR_DOC_TOOLARGE    "文档需要 %s。Scintilla（本编辑器的文本引擎）用 32 位表示位置，无法承载 2 GB 及以上的文本。\n文件未打开，原文件未被修改。"
+    IDS_PLAINTEXT_NOPREVIEW "超大文件以纯文本模式打开时，Markdown 预览不可用。"
+    IDS_PLAINTEXT_NOOUTLINE "超大文件以纯文本模式打开时，大纲面板不可用。"
+    IDS_PLAINTEXT_NOMD      "超大文件以纯文本模式打开时，Markdown 工具不可用。"
+    IDS_PLAINTEXT_COUNT     "纯文本模式"
+    IDS_ERR_DOC_LIMIT_EDIT  "该操作会使文档超过编辑器的 2 GB 文本上限。\n操作已停止。"
+    IDS_ERR_SAVE_MEMORY     "内存不足，无法保存文档。\n磁盘上的文件未被修改。"
+    IDS_ERR_SAVE_LIMIT      "所选编码一次转换的输出超过 2 GB。\n请另存为 UTF-8 或 UTF-16，或使用更小的文档。磁盘上的文件未被修改。"
+    IDS_ERR_CONVERT_MEMORY  "内存不足，无法转换该文档。\n文档保持不变。"
 END
 
 #endif    // Chinese (Simplified, PRC) resources

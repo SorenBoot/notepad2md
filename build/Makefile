@@ -126,6 +126,14 @@ MD_SRC := \
 	../src/FormatCmd.c \
 	../src/UpdateCheck.c \
 	../src/Update.c \
+	../src/TextTools.c \
+	../src/CodecTools.c \
+	../src/Encoding.c \
+	../src/MdTools.c \
+	../src/TextCmd.c \
+	../src/StatusInfo.c \
+	../src/MdCmd.c \
+	../src/LoadGuard.c \
 	../md4c/md4c.c
 
 C_OBJ   := $(N2_C_SRC:.c=.o) $(MD_SRC:.c=.o)
