@@ -43,8 +43,8 @@ void StyleYamlValue(Accessor &styler, unsigned int pos, unsigned int endPos) {
     char ch = styler.SafeGetCharAt(i);
 
     if (ch == '#') {
-      styler.ColourTo(i - 1 >= pos ? i - 1 : pos, SCE_YAML_DEFAULT);
-      styler.StartSegment(i);
+      if (i > styler.GetStartSegment())
+        styler.ColourTo(i - 1, SCE_YAML_DEFAULT);
       styler.ColourTo(endPos - 1, SCE_YAML_COMMENT);
       return;
     }
@@ -215,10 +215,9 @@ static void ColouriseYamlDoc(unsigned int startPos, int length, int initStyle,
             // 去掉键尾空白
             while (keyEnd > content && IsYamlBreak(styler.SafeGetCharAt(keyEnd - 1)))
               keyEnd--;
-            styler.ColourTo(keyEnd > content ? keyEnd - 1 : content, SCE_YAML_IDENTIFIER);
-            styler.StartSegment(keyEnd);
+            if (keyEnd > styler.GetStartSegment())
+              styler.ColourTo(keyEnd - 1, SCE_YAML_IDENTIFIER);
             styler.ColourTo(colon, SCE_YAML_OPERATOR);
-            styler.StartSegment(colon + 1);
             // 值部分
             unsigned int vStart = colon + 1;
             while (vStart < lineEnd && IsYamlBreak(styler.SafeGetCharAt(vStart)) && 
