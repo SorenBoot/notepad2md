@@ -38,6 +38,7 @@ HWND Preview_Create(HWND hwndParent, HINSTANCE hinst);
   html —— 完整 HTML 文档（UTF-8，NUL 结尾）
 */
 BOOL Preview_SetHtml(HWND hwnd, const char *html);
+BOOL Preview_SetSource(HWND hwnd, const char *html, size_t length, LPCWSTR path);
 
 /* 同 Preview_SetHtml */
 BOOL Preview_Show(HWND hwnd, const char *html);

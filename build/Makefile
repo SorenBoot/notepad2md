@@ -40,7 +40,7 @@ WARN        := -w
 LDFLAGS     := -m64 -static -static-libgcc -static-libstdc++ -Wl,-subsystem,windows
 LDLIBS      := -lcomctl32 -lshlwapi -limm32 -luuid -lole32 -loleaut32 \
                -lversion -lmshtml -lwininet -lgdi32 -lcomdlg32 -luser32 \
-               -lshell32 -ladvapi32
+               -lshell32 -ladvapi32 -lktmw32
 
 OUTDIR      := ../bin
 TARGET      := $(OUTDIR)/notepad2md.exe
@@ -157,7 +157,8 @@ all: dirs $(TARGET)
 
 $(N2_C_SRC:.c=.o) $(MD_SRC:.c=.o): ../src/DocTabs.h
 ../src/Notepad2.o ../src/TabBar.o: ../src/TabBar.h ../src/resource.h
-../src/Notepad2.o: ../src/version.h
+../src/Notepad2.o: ../src/version.h ../src/Notepad2.h
+../src/Dialogs.o ../src/Helpers.o: ../src/Helpers.h ../src/resource.h
 
 dirs:
 	@mkdir -p $(OUTDIR) obj

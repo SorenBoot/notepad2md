@@ -333,8 +333,7 @@
 #define IDM_VIEW_SAVESETTINGS           40443
 #define IDM_VIEW_SAVESETTINGSNOW        40444
 #define IDM_VIEW_MDPREVIEW              40445
-#define IDM_VIEW_REGCTX                  40446
-#define IDM_VIEW_UNREGCTX                40447
+#define IDM_WINDOWS_INTEGRATION         40446
 #define IDM_VIEW_OUTLINE                 40448
 #define IDM_OUTLINE_GOTO                 40449
 /* 文本 / 编解码命令（TextCmd.c）*/
@@ -400,6 +399,12 @@
 #define IDD_FILTERLINES                 129
 #define IDD_MOJIBAKE                    130
 #define IDD_DIGEST                      131
+#define IDD_WINDOWS_INTEGRATION         132
+#define IDC_OPENWITH_APP                1120
+#define IDC_EXPLORER_MENU               1121
+#define IDC_NEW_MARKDOWN                1122
+#define IDC_REUSE_WINDOW                1123
+#define IDC_LOCATE_TAB                  1124
 #define IDC_TC_FILTERTEXT               1100
 #define IDC_TC_FILTERREGEX              1101
 #define IDC_TC_FILTERCASE               1102
@@ -507,10 +512,10 @@
 #define IDS_PREVIEW_COPIED              50045
 #define IDS_ABOUT_MODIFIEDFROM          50046
 #define IDS_ABOUT_MAINTAINER            50047
-#define IDS_CTXREG_OK                   50048
-#define IDS_CTXREG_FAIL                 50049
-#define IDS_CTXUNREG_OK                 50050
-#define IDS_CTXUNREG_FAIL               50051
+#define IDS_INTEGRATION_VERB            50048
+#define IDS_INTEGRATION_DOCUMENT        50049
+#define IDS_INTEGRATION_CONFLICT        50050
+#define IDS_INTEGRATION_FAILED          50051
 #define IDS_RUNCMD_RUNNING             50053
 #define IDS_RUNCMD_DONE                50054
 #define IDS_RUNCMD_STOPPED             50055

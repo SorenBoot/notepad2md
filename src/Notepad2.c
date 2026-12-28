@@ -1416,6 +1416,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
           LOWORD(wParam) == IDM_ENCODING_SELECT || LOWORD(wParam) == IDM_ENCODING_RECODE ||
           LOWORD(wParam) == IDM_FILE_REVERT || LOWORD(wParam) == IDM_FILE_RECENT ||
           LOWORD(wParam) == IDM_MD_EXPORTHTML || LOWORD(wParam) == IDM_FILE_RUNCURRENT ||
+          LOWORD(wParam) == IDM_WINDOWS_INTEGRATION || LOWORD(wParam) == IDM_VIEW_MDPREVIEW ||
           LOWORD(wParam) == IDM_FILE_OPENFAV || LOWORD(wParam) == IDM_VIEW_CHANGENOTIFY) {
         docBusy = TRUE;
         LRESULT result = MsgCommand(hwnd,wParam,lParam);
@@ -2062,6 +2063,19 @@ static int aiHeadingLines[MAX_SYNC_HEADINGS];
 static int iHeadingLines = 0;
 static int iLastSyncedHeading = -1;
 
+static BOOL IsHtmlDocument(void)
+{
+  LPCWSTR extension = PathFindExtension(szCurFile);
+  return !lstrcmpi(extension,L".html") || !lstrcmpi(extension,L".htm");
+}
+
+static void SetPreviewDefaults(void)
+{
+  BOOL markdown = PathMatchSpec(szCurFile,L"*.md;*.markdown;*.mdown;*.mkd");
+  boundDoc->view.preview = !bPlainTextMode && (markdown || IsHtmlDocument());
+  boundDoc->view.outline = !bPlainTextMode && markdown && outlinePreference;
+}
+
 void DocLayout(void)
 {
   iHeadingLines = 0;
@@ -2338,22 +2352,10 @@ void PreviewUpdate( void )
   if (RunCmd_OutputActive())
     return;
 
-  /* 复制按钮文案（跟随界面语言）→ UTF-8 */
-  GetString(IDS_PREVIEW_COPY,wchCopy,COUNTOF(wchCopy));
-  GetString(IDS_PREVIEW_COPIED,wchCopied,COUNTOF(wchCopied));
-  pszCopy = Utf8FromWideStr(wchCopy);
-  pszCopied = Utf8FromWideStr(wchCopied);
-
   iLen = (int)SendMessage(hwndEdit,SCI_GETLENGTH,0,0);
 
   pchText = LocalAlloc(LPTR,(iLen + 1) * sizeof(char));
-  if (!pchText) {
-    if (pszCopy)
-      LocalFree(pszCopy);
-    if (pszCopied)
-      LocalFree(pszCopied);
-    return;
-  }
+  if (!pchText) return;
 
   if (iLen > 0)
     SendMessage(hwndEdit,SCI_GETTEXT,(WPARAM)(iLen + 1),(LPARAM)pchText);
@@ -2389,13 +2391,25 @@ void PreviewUpdate( void )
     }
   }
 
-  /* 记录标题行号，供编辑器 → 预览滚动同步使用 */
-  PreviewScanHeadings(pchUtf8 ? pchUtf8 : pchText);
+  const char *source = pchUtf8 ? pchUtf8 : pchText;
+  if (IsHtmlDocument()) {
+    BOOL loaded = Preview_SetSource(hwndPreview,source,cbMd,szCurFile);
+    ShowWindow(hwndPreview,loaded ? SW_SHOWNA : SW_HIDE);
+    LocalFree(pchText);
+    LocalFree(pchUtf8);
+    return;
+  }
+
+  GetString(IDS_PREVIEW_COPY,wchCopy,COUNTOF(wchCopy));
+  GetString(IDS_PREVIEW_COPIED,wchCopied,COUNTOF(wchCopied));
+  pszCopy = Utf8FromWideStr(wchCopy);
+  pszCopied = Utf8FromWideStr(wchCopied);
+  PreviewScanHeadings(source);
 
   if (!bPreviewDocLoaded)
   {
     /* 首次（或面板刚重建）：整页加载，把 CSS 外壳一并带进去 */
-    pchHtml = Markdown_RenderExN(pchUtf8 ? pchUtf8 : pchText,cbMd,pszCopy,pszCopied);
+    pchHtml = Markdown_RenderExN(source,cbMd,pszCopy,pszCopied);
     if (pchHtml) {
       bPreviewDocLoaded = Preview_SetHtml(hwndPreview,pchHtml);
       Markdown_FreeHtml(pchHtml);
@@ -2406,7 +2420,7 @@ void PreviewUpdate( void )
   {
     /* 增量刷新：只把 body 片段写进内容容器的 innerHTML，不重载文档。
        之前每次按键都整页重载，造成明显的白屏闪烁。 */
-    pchHtml = Markdown_RenderFragmentExN(pchUtf8 ? pchUtf8 : pchText,cbMd,pszCopy,pszCopied);
+    pchHtml = Markdown_RenderFragmentExN(source,cbMd,pszCopy,pszCopied);
     if (pchHtml) {
       if (!Preview_SetContent(hwndPreview,pchHtml)) {
         bPreviewDocLoaded = FALSE;
@@ -2775,7 +2789,8 @@ void MsgInitMenu(HWND hwnd,WPARAM wParam,LPARAM lParam)
   /* P4: always set both states, otherwise the items stay greyed after
      switching from a plain-mode document back to a normal file. */
   EnableCmd(hmenu,IDM_VIEW_MDPREVIEW,!bPlainTextMode);
-  EnableCmd(hmenu,IDM_VIEW_OUTLINE,!bPlainTextMode);
+  EnableCmd(hmenu,IDM_VIEW_OUTLINE,!bPlainTextMode && !IsHtmlDocument());
+  EnableCmd(hmenu,IDM_MD_DARKPREVIEW,!bPlainTextMode && !IsHtmlDocument());
   EnableCmd(hmenu,IDM_VIEW_HILITEWORD,!bPlainTextMode);
   EnableCmd(hmenu,IDM_VIEW_SHOWINVISIBLE,!bPlainTextMode);
   EnableCmd(hmenu,IDM_MD_ALIGNTABLE,!bPlainTextMode);
@@ -4681,6 +4696,7 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
 
 
     case IDM_MD_DARKPREVIEW:
+      if (IsHtmlDocument()) break;
       g_bMarkdownDark = !g_bMarkdownDark;
       bPreviewDocLoaded = FALSE;   // the CSS lives in the page shell: reload it
       if (hwndPreview)
@@ -4853,11 +4869,15 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
         break;
       }
       if (bShowPreview) PreviewUpdate();
-      if (!bPlainTextMode) previewPreference = activeDoc->view.preview = bShowPreview;
+      if (!bPlainTextMode) {
+        activeDoc->view.preview = bShowPreview;
+        if (!IsHtmlDocument()) previewPreference = bShowPreview;
+      }
       break;
 
 
     case IDM_VIEW_OUTLINE:
+      if (IsHtmlDocument()) break;
       OutlineToggle(!bShowOutline);
       if (bShowOutline) OutlineUpdate();
       if (!bPlainTextMode) {
@@ -5027,28 +5047,8 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
       break;
 
 
-    case IDM_VIEW_REGCTX:
-      {
-        WCHAR tchExeFile[MAX_PATH];
-        GetModuleFileName(NULL,tchExeFile,COUNTOF(tchExeFile));
-        if (RegisterExplorerContextMenu(tchExeFile)) {
-          /* 让资源管理器立刻看到新菜单项 */
-          SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_DWORD,NULL,NULL);
-          MsgBox(MBINFO,IDS_CTXREG_OK);
-        }
-        else
-          MsgBox(MBWARN,IDS_CTXREG_FAIL);
-      }
-      break;
-
-
-    case IDM_VIEW_UNREGCTX:
-      if (UnregisterExplorerContextMenu()) {
-        SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_DWORD,NULL,NULL);
-        MsgBox(MBINFO,IDS_CTXUNREG_OK);
-      }
-      else
-        MsgBox(MBWARN,IDS_CTXUNREG_FAIL);
+    case IDM_WINDOWS_INTEGRATION:
+      ThemedDialogBox(g_hInstance,MAKEINTRESOURCE(IDD_WINDOWS_INTEGRATION),hwnd,WindowsIntegrationDlgProc);
       break;
 
 
@@ -7829,8 +7829,7 @@ static BOOL LoadDocument(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect
   if (fSuccess) {
     bPlainTextMode = bPlainText;
     lstrcpy(szCurFile,szFileName);
-    boundDoc->view.preview = !bPlainText && PathMatchSpec(szFileName,L"*.md;*.markdown;*.mdown;*.mkd");
-    boundDoc->view.outline = boundDoc->view.preview && outlinePreference;
+    SetPreviewDefaults();
     if (!fKeepTitleExcerpt)
       lstrcpy(szTitleExcerpt,L"");
     if (bPlainTextMode)
@@ -7981,6 +7980,7 @@ chooseTarget:
       {
         if (!bSaveCopy)
         {
+          BOOL wasHtml = IsHtmlDocument();
           lstrcpy(szCurFile,tchFile);
           RunCmd_SetCurrentFile(szCurFile);
           SetDlgItemText(hwndMain,IDC_FILENAME,szCurFile);
@@ -7988,6 +7988,11 @@ chooseTarget:
           if (!fKeepTitleExcerpt)
             lstrcpy(szTitleExcerpt,L"");
           if (!bPlainTextMode) Style_SetLexerFromFile(hwndEdit,szCurFile);
+          if (wasHtml || IsHtmlDocument()) {
+            CancelDelay(&pendingPreview);
+            if (wasHtml != IsHtmlDocument()) SetPreviewDefaults();
+            DocLayout();
+          }
           UpdateStatusbar();
           UpdateLineNumberWidth();
         }

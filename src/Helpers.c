@@ -2387,141 +2387,202 @@ VOID RestoreWndFromTray(HWND hWnd)
 }
 
 
-//=============================================================================
-//
-//  RegisterExplorerContextMenu() / UnregisterExplorerContextMenu()
-//
-//  把 notepad2md 注册到资源管理器右键菜单 / 从中移除。
-//
-//  只写 HKCU（当前用户），不碰 HKLM，因此不需要管理员权限，也不影响其他用户。
-//  写入位置（Notepad2 的传统键名，沿用以便与上游共存）：
-//
-//    HKCU\Software\Classes\*\shell\Notepad2                Open with notepad2md
-//    HKCU\Software\Classes\*\shell\Notepad2\command        "<exe> "%1""
-//    HKCU\Software\Classes\Notepad2.md\ShellNew            .md 文件右键「新建」
-//
-//  卸载/移除时必须把这些键整棵删掉，不留孤儿键。
-//
-//=============================================================================
+static const WCHAR integrationKey[] = L"Software\\notepad2md";
 
+static const struct {
+  DWORD flag;
+  LPCWSTR name;
+} integrations[] = {
+  {INTEGRATE_OPENWITH,L"OpenWith"},
+  {INTEGRATE_CONTEXT,L"ContextMenu"},
+  {INTEGRATE_NEW,L"ShellNew"}
+};
 
-//  建一棵「HKCR\*\shell\Notepad2」并把 command 指向 pszExe。
-//  返回 FALSE 表示写注册表失败（调用方应提示用户）。
-static BOOL SetCtxKey(HKEY hRoot,LPCWSTR pszSubKey,LPCWSTR pszValueName,
-                      LPCWSTR pszData)
+DWORD GetWindowsIntegration(void)
 {
-  HKEY hKey;
-  LONG lRet;
-
-  lRet = RegCreateKeyEx(hRoot,pszSubKey,0,NULL,
-                        REG_OPTION_NON_VOLATILE,KEY_WRITE,NULL,&hKey,NULL);
-  if (lRet != ERROR_SUCCESS)
-    return FALSE;
-
-  lRet = RegSetValueEx(hKey,pszValueName,0,REG_SZ,
-                       (CONST BYTE*)pszData,
-                       (DWORD)((lstrlen(pszData)+1)*sizeof(WCHAR)));
-  RegCloseKey(hKey);
-
-  return (lRet == ERROR_SUCCESS);
-}
-
-
-BOOL RegisterExplorerContextMenu(LPCWSTR pszExe)
-{
-  WCHAR wszCmd[MAX_PATH+8];
-  WCHAR wszKey[64];
-
-  if (!pszExe || !lstrlen(pszExe))
-    return FALSE;
-
-  /* 命令行："<exe> "%1"" —— 文件名为空时资源管理器不会显示该项 */
-  lstrcpy(wszCmd,L"\"");
-  lstrcat(wszCmd,pszExe);
-  lstrcat(wszCmd,L"\" \"%1\"");
-
-  /* 所有文件的右键项 */
-  if (!SetCtxKey(HKEY_CURRENT_USER,L"Software\\Classes\\*\\shell\\Notepad2",
-                 NULL,L"Open with notepad2md"))
-    return FALSE;
-  if (!SetCtxKey(HKEY_CURRENT_USER,L"Software\\Classes\\*\\shell\\Notepad2",
-                 L"Icon",pszExe))
-    return FALSE;
-  if (!SetCtxKey(HKEY_CURRENT_USER,L"Software\\Classes\\*\\shell\\Notepad2\\command",
-                 NULL,wszCmd))
-    return FALSE;
-
-  /* .md 文件类型关联（让「打开方式」里也能出现 notepad2md）*/
-  if (!SetCtxKey(HKEY_CURRENT_USER,L"Software\\Classes\\.md",NULL,L"Notepad2.md"))
-    return FALSE;
-  lstrcpy(wszKey,L"Software\\Classes\\Notepad2.md\\ShellNew");
-  if (!SetCtxKey(HKEY_CURRENT_USER,wszKey,L"NullFile",L""))
-    return FALSE;
-
-  return TRUE;
-}
-
-
-//  SHDeleteKey 从 Vista 起才有，这里用老接口兼容 Win7
-static LONG DeleteKeyRecursive(HKEY hKey,LPCWSTR pszSubKey)
-{
-  HKEY hChild;
-  LONG lRet;
-
-  lRet = RegOpenKeyEx(hKey,pszSubKey,0,KEY_ENUMERATE_SUB_KEYS|DELETE,&hChild);
-  if (lRet != ERROR_SUCCESS)
-    return lRet;
-
-  /* 先删干净子键 */
-  for (;;) {
-    WCHAR wszName[256];
-    DWORD cchName = COUNTOF(wszName);
-    lRet = RegEnumKeyEx(hChild,0,wszName,&cchName,NULL,NULL,NULL,NULL);
-    if (lRet != ERROR_SUCCESS)
-      break;
-    lRet = DeleteKeyRecursive(hChild,wszName);
-    if (lRet != ERROR_SUCCESS)
-      break;
+  DWORD flags = 0;
+  for (int index = 0; index < COUNTOF(integrations); ++index) {
+    if (RegGetValue(HKEY_CURRENT_USER,integrationKey,integrations[index].name,
+                    RRF_RT_REG_SZ,NULL,NULL,NULL) == ERROR_SUCCESS)
+      flags |= integrations[index].flag;
   }
-  RegCloseKey(hChild);
-
-  if (lRet != ERROR_NO_MORE_ITEMS && lRet != ERROR_SUCCESS)
-    return lRet;
-
-  return RegDeleteKey(hKey,pszSubKey);
+  return flags;
 }
 
+typedef struct {
+  HANDLE transaction;
+  BOOL enable;
+  WCHAR created[4096];
+  DWORD used;
+} SHELLCHANGE;
 
-BOOL UnregisterExplorerContextMenu(void)
+static LONG ShellValue(HKEY key,LPCWSTR name,LPCWSTR data,BOOL enable)
 {
-  LONG l1,l2;
+  WCHAR current[MAX_PATH+32];
+  DWORD type, size = sizeof(current);
+  LONG error = RegQueryValueEx(key,name,NULL,&type,(BYTE*)current,&size);
+  DWORD format = data ? REG_SZ : REG_NONE;
+  DWORD bytes = data ? (lstrlen(data)+1)*sizeof(WCHAR) : 0;
+  if (enable) {
+    if (!error || error == ERROR_MORE_DATA) return ERROR_ALREADY_EXISTS;
+    if (error != ERROR_FILE_NOT_FOUND) return error;
+    return RegSetValueEx(key,name,0,format,(const BYTE*)data,bytes);
+  }
+  if (error == ERROR_FILE_NOT_FOUND || error == ERROR_MORE_DATA) return ERROR_SUCCESS;
+  if (error) return error;
+  if (type != format || size != bytes || (bytes && memcmp(data,current,bytes))) return ERROR_SUCCESS;
+  return RegDeleteValue(key,name);
+}
 
-  /* 删右键项；.md 关联键也一并删掉，但只在下面这个键是我们自己建的情况下 */
-  l1 = DeleteKeyRecursive(HKEY_CURRENT_USER,
-                          L"Software\\Classes\\*\\shell\\Notepad2");
-  l2 = DeleteKeyRecursive(HKEY_CURRENT_USER,
-                          L"Software\\Classes\\Notepad2.md\\ShellNew");
+static LONG ChangeShellValue(SHELLCHANGE *change,LPCWSTR path,LPCWSTR name,LPCWSTR data)
+{
+  HKEY key;
+  WCHAR part[128];
+  lstrcpy(part,path);
+  HANDLE transaction = change->transaction;
+  if (change->enable) {
+    for (;;) {
+      LONG error = RegOpenKeyTransacted(HKEY_CURRENT_USER,part,0,KEY_QUERY_VALUE,&key,transaction,NULL);
+      if (!error) {
+        RegCloseKey(key);
+        break;
+      }
+      if (error != ERROR_FILE_NOT_FOUND) return error;
+      DWORD length = lstrlen(part)+1;
+      if (change->used + length >= COUNTOF(change->created)) return ERROR_MORE_DATA;
+      lstrcpy(change->created+change->used,part);
+      change->used += length;
+      change->created[change->used] = 0;
+      if (!PathRemoveFileSpec(part)) break;
+    }
+    DWORD disposition;
+    LONG error = RegCreateKeyTransacted(HKEY_CURRENT_USER,path,0,NULL,0,KEY_READ|KEY_WRITE,
+                                        NULL,&key,&disposition,transaction,NULL);
+    if (error) return error;
+    if (disposition == REG_OPENED_EXISTING_KEY && name && !lstrcmp(name,L"NullFile"))
+      error = ERROR_ALREADY_EXISTS;
+    if (!error) error = ShellValue(key,name,data,TRUE);
+    RegCloseKey(key);
+    return error;
+  }
 
-  /* .md 的默认值键（Notepad2.md）—— 只删值，不删 .md 键本身，
-     避免影响其他程序对 .md 的注册 */
-  {
-    HKEY hKey;
-    /* 需要同时具备读取与写值权限，否则 RegQueryValueEx 会返回 ACCESS_DENIED */
-    if (RegOpenKeyEx(HKEY_CURRENT_USER,L"Software\\Classes\\.md",0,
-                     KEY_QUERY_VALUE|KEY_SET_VALUE,&hKey) == ERROR_SUCCESS) {
-      WCHAR wszCur[64];
-      DWORD cb = sizeof(wszCur);
-      DWORD dwType = 0;
-      if (RegQueryValueEx(hKey,NULL,NULL,&dwType,(LPBYTE)wszCur,&cb) == ERROR_SUCCESS &&
-          dwType == REG_SZ && !lstrcmpi(wszCur,L"Notepad2.md"))
-        RegDeleteValue(hKey,NULL);
-      RegCloseKey(hKey);
+  do {
+    LONG error = RegOpenKeyTransacted(HKEY_CURRENT_USER,part,0,KEY_READ|KEY_SET_VALUE,&key,transaction,NULL);
+    if (error && error != ERROR_FILE_NOT_FOUND) return error;
+    BOOL exists = !error;
+    if (!error) {
+      DWORD children, values;
+      if (!lstrcmp(part,path)) error = ShellValue(key,name,data,FALSE);
+      if (!error) error = RegQueryInfoKey(key,NULL,NULL,NULL,&children,NULL,NULL,&values,NULL,NULL,NULL,NULL);
+      RegCloseKey(key);
+      if (error || children || values) return error;
+    }
+    WCHAR *record = change->created;
+    while (*record && lstrcmp(record,part)) record += lstrlen(record)+1;
+    if (!*record) return ERROR_SUCCESS;
+    DWORD length = lstrlen(record)+1;
+    change->used -= length;
+    memmove(record,record+length,(change->created+change->used+1-record)*sizeof(WCHAR));
+    if (exists) {
+      error = RegDeleteKeyTransacted(HKEY_CURRENT_USER,part,0,0,transaction,NULL);
+      if (error) return error;
+    }
+  } while (PathRemoveFileSpec(part) && lstrcmp(part,integrationKey) && lstrcmp(part,L"Software"));
+  return ERROR_SUCCESS;
+}
+
+static LONG ChangeIntegration(SHELLCHANGE *change,DWORD flag,LPCWSTR exe)
+{
+  WCHAR command[MAX_PATH+8], verb[MAX_PATH+32], item[MAX_PATH+32];
+  wsprintf(command,L"\"%s\" \"%%1\"",exe);
+  wsprintf(verb,L"@%s,-%u",exe,IDS_INTEGRATION_VERB);
+  wsprintf(item,L"@%s,-%u",exe,IDS_INTEGRATION_DOCUMENT);
+  const struct {
+    DWORD flag;
+    LPCWSTR key, name, data;
+  } entries[] = {
+    {INTEGRATE_CONTEXT,L"Software\\Classes\\*\\shell\\notepad2md",L"MUIVerb",verb},
+    {INTEGRATE_CONTEXT,L"Software\\Classes\\*\\shell\\notepad2md",L"Icon",exe},
+    {INTEGRATE_CONTEXT,L"Software\\Classes\\*\\shell\\notepad2md\\command",NULL,command},
+    {INTEGRATE_NEW,L"Software\\Classes\\.md\\ShellNew",L"NullFile",L""},
+    {INTEGRATE_NEW,L"Software\\Classes\\.md\\ShellNew",L"ItemName",item},
+    {INTEGRATE_OPENWITH,L"Software\\Classes\\notepad2md.Document",NULL,L"notepad2md"},
+    {INTEGRATE_OPENWITH,L"Software\\Classes\\notepad2md.Document\\DefaultIcon",NULL,exe},
+    {INTEGRATE_OPENWITH,L"Software\\Classes\\notepad2md.Document\\shell\\open\\command",NULL,command},
+    {INTEGRATE_OPENWITH,L"Software\\Classes\\Applications\\notepad2md.exe",L"FriendlyAppName",L"notepad2md"},
+    {INTEGRATE_OPENWITH,L"Software\\Classes\\Applications\\notepad2md.exe\\shell\\open\\command",NULL,command},
+    {INTEGRATE_OPENWITH,L"Software\\notepad2md\\Capabilities",L"ApplicationName",L"notepad2md"},
+    {INTEGRATE_OPENWITH,L"Software\\notepad2md\\Capabilities",L"ApplicationDescription",L"Markdown, HTML & text editor"},
+    {INTEGRATE_OPENWITH,L"Software\\RegisteredApplications",L"notepad2md",L"Software\\notepad2md\\Capabilities"}
+  };
+  for (int index = 0; index < COUNTOF(entries); ++index) {
+    if (entries[index].flag != flag) continue;
+    LONG error = ChangeShellValue(change,entries[index].key,entries[index].name,entries[index].data);
+    if (error) return error;
+  }
+  if (flag != INTEGRATE_OPENWITH) return ERROR_SUCCESS;
+  const LPCWSTR extensions[] = {L".md",L".markdown",L".mdown",L".mkd",L".txt",L".html",L".htm"};
+  for (int index = 0; index < COUNTOF(extensions); ++index) {
+    WCHAR key[80];
+    LPCWSTR extension = extensions[index];
+    wsprintf(key,L"Software\\Classes\\%s\\OpenWithProgids",extension);
+    LONG error = ChangeShellValue(change,key,L"notepad2md.Document",NULL);
+    if (error) return error;
+    error = ChangeShellValue(change,L"Software\\Classes\\Applications\\notepad2md.exe\\SupportedTypes",extension,L"");
+    if (error) return error;
+    error = ChangeShellValue(change,L"Software\\notepad2md\\Capabilities\\FileAssociations",extension,L"notepad2md.Document");
+    if (error) return error;
+  }
+  return ERROR_SUCCESS;
+}
+
+LONG SetWindowsIntegration(HANDLE transaction,DWORD changes,DWORD enabled)
+{
+  SHELLCHANGE change = {transaction};
+  HKEY state;
+  DWORD disposition;
+  LONG error = RegCreateKeyTransacted(HKEY_CURRENT_USER,integrationKey,0,NULL,0,KEY_READ|KEY_WRITE,
+                                      NULL,&state,&disposition,transaction,NULL);
+  if (error) return error;
+  DWORD size = sizeof(change.created)-2*sizeof(WCHAR);
+  error = RegGetValue(state,NULL,L"IntegrationKeys",RRF_RT_REG_MULTI_SZ,NULL,change.created,&size);
+  if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
+  if (disposition == REG_CREATED_NEW_KEY) lstrcpy(change.created,integrationKey);
+  while (!error && change.created[change.used]) change.used += lstrlen(change.created+change.used)+1;
+  for (int pass = 0; !error && pass < 2; ++pass) {
+    change.enable = (pass == 0);
+    DWORD pending = changes & (change.enable ? enabled : ~enabled);
+    for (int index = 0; !error && index < COUNTOF(integrations); ++index) {
+      DWORD flag = integrations[index].flag;
+      if (!(pending & flag)) continue;
+      WCHAR exe[MAX_PATH];
+      LPCWSTR name = integrations[index].name;
+      size = sizeof(exe);
+      if (!change.enable) error = RegGetValue(state,NULL,name,RRF_RT_REG_SZ,NULL,exe,&size);
+      if (change.enable) {
+        DWORD length = GetModuleFileName(NULL,exe,COUNTOF(exe));
+        if (!length || length >= COUNTOF(exe)) error = ERROR_BAD_PATHNAME;
+      }
+      if (!error) error = ShellValue(state,name,exe,change.enable);
+      if (!error) error = ChangeIntegration(&change,flag,exe);
     }
   }
-
-  /* 本来就没有时也算成功 */
-  return ((l1 == ERROR_SUCCESS || l1 == ERROR_FILE_NOT_FOUND) &&
-          (l2 == ERROR_SUCCESS || l2 == ERROR_FILE_NOT_FOUND));
+  for (int index = 0; !error && index < COUNTOF(integrations); ++index) {
+    if (!(changes & integrations[index].flag) &&
+        !RegQueryValueEx(state,integrations[index].name,NULL,NULL,NULL,NULL)) enabled |= integrations[index].flag;
+  }
+  if (!error && enabled)
+    error = RegSetValueEx(state,L"IntegrationKeys",0,REG_MULTI_SZ,(BYTE*)change.created,
+                          (max(1,change.used)+1)*sizeof(WCHAR));
+  if (!error && !enabled) {
+    error = RegDeleteValue(state,L"IntegrationKeys");
+    DWORD children, values;
+    if (!error) error = RegQueryInfoKey(state,NULL,NULL,NULL,&children,NULL,NULL,&values,NULL,NULL,NULL,NULL);
+    if (!error && !children && !values && !lstrcmp(change.created,integrationKey))
+      error = RegDeleteKeyTransacted(HKEY_CURRENT_USER,integrationKey,0,0,transaction,NULL);
+  }
+  RegCloseKey(state);
+  return error;
 }
 
 

@@ -35,12 +35,12 @@ set DEF=-DSTATIC_BUILD -DSCI_LEXER -D_UNICODE -DUNICODE -D_WINDOWS -D_CRT_SECURE
 set INC=-I..\scintilla\include -I..\scintilla\lexlib -I..\scintilla\lexers -I..\scintilla\src -I..\src -I..\md4c -I..\res
 set OPT=-O2 -fno-ident -w
 set LDF=-m64 -static -static-libgcc -static-libstdc++ -Wl,-subsystem,windows
-set LIB=-lcomctl32 -lshlwapi -limm32 -luuid -lole32 -loleaut32 -lversion -lmshtml -lwininet -lgdi32 -lcomdlg32 -luser32 -lshell32 -ladvapi32
+set LIB=-lcomctl32 -lshlwapi -limm32 -luuid -lole32 -loleaut32 -lversion -lmshtml -lwininet -lgdi32 -lcomdlg32 -luser32 -lshell32 -ladvapi32 -lktmw32
 
 set OBJS=
 
 echo [1/4] 编译 Notepad2 本体 ...
-for %%F in (Notepad2 Edit Dialogs Styles Dlapi Helpers) do (
+for %%F in (Notepad2 DocTabs TabBar Edit Dialogs Styles Dlapi Helpers) do (
     gcc %DEF% %INC% %OPT% -c ..\src\%%F.c -o obj\%%F.o || goto :err
     set OBJS=!OBJS! obj\%%F.o
 )

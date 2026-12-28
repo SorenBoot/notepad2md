@@ -34,9 +34,12 @@
 #include <oleidl.h>
 #include <ocidl.h>
 #include <exdisp.h>
+#include <exdispid.h>
 #include <mshtml.h>
+#include <mshtmdid.h>
 #include <mshtmhst.h>
 #include <oleauto.h>
+#include <shlwapi.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -425,14 +428,7 @@ static HRESULT STDMETHODCALLTYPE UI_GetDropTarget(IDocHostUIHandler *This, IDrop
   return E_NOTIMPL;
 }
 
-static HRESULT STDMETHODCALLTYPE UI_GetExternal(IDocHostUIHandler *This, IDispatch **ppDispatch)
-{
-  (void)This;
-  if (!ppDispatch) return E_POINTER;
-  *ppDispatch = Bridge_Get();
-  DBG("UI_GetExternal -> %p", (void*)*ppDispatch);
-  return *ppDispatch ? S_OK : E_OUTOFMEMORY;
-}
+static HRESULT STDMETHODCALLTYPE UI_GetExternal(IDocHostUIHandler *This, IDispatch **ppDispatch);
 
 static HRESULT STDMETHODCALLTYPE UI_TranslateUrl(IDocHostUIHandler *This, DWORD dwTranslate,
                                                  LPWSTR pchURLIn, LPWSTR *ppchURLOut)
@@ -479,6 +475,12 @@ typedef struct tagHostSite {
   IOleClientSite       client;    /* 独立 vtable，单独计数 */
   IOleInPlaceFrame     frame;    /* 同时充当 IOleInPlaceUIWindow（见下）*/
   IDocHostUIHandler    uih;      /* 提供 window.external 等宿主化钩子 */
+  IDispatch            ambient;
+  IConnectionPoint    *events;
+  DWORD                cookie;
+  BOOL                 source;
+  BOOL                 policyApplied;
+  LONG                 scrollTop;
   LONG                 refs;
 
   HWND                 hwndHost;
@@ -490,6 +492,16 @@ typedef struct tagHostSite {
 
 
 static HostSite *g_pSite = NULL;   /* 单实例：本工具只有一个预览控件 */
+
+static HRESULT STDMETHODCALLTYPE UI_GetExternal(IDocHostUIHandler *This, IDispatch **ppDispatch)
+{
+  if (!ppDispatch) return E_POINTER;
+  HostSite *site = CONTAINING_RECORD(This,HostSite,uih);
+  *ppDispatch = NULL;
+  if (site->source || site != g_pSite) return S_FALSE;
+  *ppDispatch = Bridge_Get();
+  return *ppDispatch ? S_OK : E_OUTOFMEMORY;
+}
 
 static BOOL bComInit         = FALSE;
 static BOOL bActivated      = FALSE;   /* DoVerb 是否已成功（决定 Shutdown 是否调 Close） */
@@ -508,6 +520,11 @@ static HRESULT STDMETHODCALLTYPE Site_QueryInterface(IOleInPlaceSite *This,
   if (!ppv) return E_POINTER;
   *ppv = NULL;
 
+  if (s->source && (IsEqualIID(riid,&IID_IDispatch) || IsEqualIID(riid,&DIID_DWebBrowserEvents2))) {
+    *ppv = &s->ambient;
+    This->lpVtbl->AddRef(This);
+    return S_OK;
+  }
   if (IsEqualIID(riid, &IID_IUnknown) ||
       IsEqualIID(riid, &IID_IOleInPlaceSite)) {
     *ppv = &s->site;
@@ -563,7 +580,6 @@ static ULONG STDMETHODCALLTYPE Site_Release(IOleInPlaceSite *This)
     if (s->pInPlaceObj) s->pInPlaceObj->lpVtbl->Release(s->pInPlaceObj);
     if (s->pOleObj)    s->pOleObj->lpVtbl->Release(s->pOleObj);
     free(s);
-    g_pSite = NULL;
   }
   return (ULONG)r;
 }
@@ -928,7 +944,74 @@ static IOleInPlaceFrameVtbl g_vtblFrame = {
 /* ---- 站点构造 ---------------------------------------------------------- */
 
 
-static HostSite* Site_Create(HWND hwndHost)
+static HRESULT STDMETHODCALLTYPE Ambient_QueryInterface(IDispatch *This,REFIID riid,void **object)
+{
+  return Site_QueryInterface(&CONTAINING_RECORD(This,HostSite,ambient)->site,riid,object);
+}
+
+static ULONG STDMETHODCALLTYPE Ambient_AddRef(IDispatch *This)
+{
+  return Site_AddRef(&CONTAINING_RECORD(This,HostSite,ambient)->site);
+}
+
+static ULONG STDMETHODCALLTYPE Ambient_Release(IDispatch *This)
+{
+  return Site_Release(&CONTAINING_RECORD(This,HostSite,ambient)->site);
+}
+
+static HRESULT STDMETHODCALLTYPE Ambient_GetIDsOfNames(IDispatch *This,REFIID riid,LPOLESTR *names,
+                                                       UINT count,LCID locale,DISPID *ids)
+{
+  return DISP_E_UNKNOWNNAME;
+}
+
+static IHTMLElement2 *ScrollElement(IHTMLDocument3 *document);
+
+static HRESULT STDMETHODCALLTYPE Ambient_Invoke(IDispatch *This,DISPID member,REFIID riid,LCID locale,
+                                                WORD flags,DISPPARAMS *params,VARIANT *result,
+                                                EXCEPINFO *exception,UINT *argError)
+{
+  HostSite *site = CONTAINING_RECORD(This,HostSite,ambient);
+  if (member == DISPID_AMBIENT_DLCONTROL && result) {
+    result->vt = VT_I4;
+    result->lVal = DLCTL_DLIMAGES | DLCTL_NO_SCRIPTS | DLCTL_NO_JAVA | DLCTL_NO_RUNACTIVEXCTLS |
+      DLCTL_NO_DLACTIVEXCTLS | DLCTL_NO_BEHAVIORS | DLCTL_NO_FRAMEDOWNLOAD | DLCTL_NOFRAMES |
+      DLCTL_NO_CLIENTPULL | DLCTL_NO_METACHARSET | DLCTL_SILENT | DLCTL_FORCEOFFLINE;
+    site->policyApplied = TRUE;
+    return S_OK;
+  }
+  if (member == DISPID_DOCUMENTCOMPLETE && site == g_pSite && site->scrollTop) {
+    IDispatch *page = NULL;
+    IHTMLDocument3 *tree;
+    if (FAILED(site->pWB->lpVtbl->get_Document(site->pWB,&page)) || !page) return S_OK;
+    HRESULT status = page->lpVtbl->QueryInterface(page,&IID_IHTMLDocument3,(void**)&tree);
+    page->lpVtbl->Release(page);
+    if (FAILED(status)) return S_OK;
+    IHTMLElement2 *scroll = ScrollElement(tree);
+    tree->lpVtbl->Release(tree);
+    if (scroll) {
+      scroll->lpVtbl->put_scrollTop(scroll,site->scrollTop);
+      scroll->lpVtbl->Release(scroll);
+      site->scrollTop = 0;
+    }
+    return S_OK;
+  }
+  if (member == DISPID_BEFORENAVIGATE2 || member == DISPID_NEWWINDOW2 ||
+      member == DISPID_NEWWINDOW3 || member == DISPID_FILEDOWNLOAD) {
+    UINT cancel = member == DISPID_NEWWINDOW3 ? 3 : 0;
+    if (params->cArgs > cancel && params->rgvarg[cancel].vt == (VT_BOOL|VT_BYREF))
+      *params->rgvarg[cancel].pboolVal = VARIANT_TRUE;
+    return S_OK;
+  }
+  return DISP_E_MEMBERNOTFOUND;
+}
+
+static IDispatchVtbl g_vtblAmbient = {
+  Ambient_QueryInterface, Ambient_AddRef, Ambient_Release,
+  Bridge_GetTypeInfoCount, Bridge_GetTypeInfo, Ambient_GetIDsOfNames, Ambient_Invoke
+};
+
+static HostSite* Site_Create(HWND hwndHost,BOOL source)
 {
   HostSite *s = (HostSite*)calloc(1, sizeof(HostSite));
   if (!s)
@@ -938,6 +1021,8 @@ static HostSite* Site_Create(HWND hwndHost)
   s->client.lpVtbl  = &g_vtblClient;
   s->frame.lpVtbl   = &g_vtblFrame;
   s->uih.lpVtbl     = &g_vtblUI;
+  s->ambient.lpVtbl = &g_vtblAmbient;
+  s->source         = source;
   s->refs           = 1;
   s->hwndHost       = hwndHost;
   GetClientRect(hwndHost, &s->rc);
@@ -1007,10 +1092,6 @@ BOOL Preview_Init(HINSTANCE hinst)
 
 HWND Preview_Create(HWND hwndParent, HINSTANCE hinst)
 {
-  HWND hwndHost;
-  HostSite *site;
-  HRESULT hr;
-  IOleObject *pOle = NULL;
   RECT rcParent;
 
   if (!bClassRegistered)
@@ -1020,19 +1101,33 @@ HWND Preview_Create(HWND hwndParent, HINSTANCE hinst)
      创建时即用父窗口客户区大小。后续由 WM_SIZE 调整。 */
   GetClientRect(hwndParent, &rcParent);
 
-  hwndHost = CreateWindowEx(
+  return CreateWindowEx(
                0, PREVIEW_CLASS, NULL,
                WS_CHILD | WS_CLIPSIBLINGS,
                0, 0, rcParent.right, rcParent.bottom,
                hwndParent, (HMENU)IDC_PREVIEW, hinst, NULL);
+}
 
-  if (!hwndHost) {
-    DBG("Preview_Create: CreateWindowEx host failed err=%lu", GetLastError());
-    return NULL;
+static void CloseBrowser(void)
+{
+  HostSite *site = g_pSite;
+  if (!site) return;
+  g_pSite = NULL;
+  if (site->events) {
+    if (site->cookie) site->events->lpVtbl->Unadvise(site->events,site->cookie);
+    site->events->lpVtbl->Release(site->events);
   }
-  DBG("Preview_Create: host hwnd=0x%p", hwndHost);
+  if (bActivated) site->pOleObj->lpVtbl->Close(site->pOleObj,OLECLOSE_NOSAVE);
+  bActivated = FALSE;
+  if (site->pOleObj) site->pOleObj->lpVtbl->SetClientSite(site->pOleObj,NULL);
+  Site_Release(&site->site);
+}
 
-  site = Site_Create(hwndHost);
+static HostSite *OpenBrowser(HWND hwndHost,BOOL source)
+{
+  HRESULT hr;
+  IOleObject *pOle = NULL;
+  HostSite *site = Site_Create(hwndHost,source);
   if (!site)
     return NULL;
 
@@ -1105,15 +1200,24 @@ HWND Preview_Create(HWND hwndParent, HINSTANCE hinst)
   {
     VARIANT vNull;
     VariantInit(&vNull);
-    site->pWB->lpVtbl->Navigate(site->pWB, L"about:blank",
+    hr = site->pWB->lpVtbl->Navigate(site->pWB, L"about:blank",
                                  &vNull, &vNull, &vNull, &vNull);
     VariantClear(&vNull);
+    if (FAILED(hr)) return NULL;
     DBG("Preview_Create: Navigate(about:blank) issued");
   }
 
-  ShowWindow(hwndHost, SW_SHOW);
-  DBG("Preview_Create: success hwnd=0x%p", hwndHost);
-  return hwndHost;
+  if (source) {
+    IConnectionPointContainer *container;
+    hr = pOle->lpVtbl->QueryInterface(pOle,&IID_IConnectionPointContainer,(void**)&container);
+    if (FAILED(hr)) return NULL;
+    hr = container->lpVtbl->FindConnectionPoint(container,&DIID_DWebBrowserEvents2,&site->events);
+    container->lpVtbl->Release(container);
+    if (FAILED(hr)) return NULL;
+    hr = site->events->lpVtbl->Advise(site->events,(IUnknown*)&site->ambient,&site->cookie);
+    if (FAILED(hr)) return NULL;
+  }
+  return site;
 }
 
 
@@ -1127,14 +1231,25 @@ HWND Preview_Create(HWND hwndParent, HINSTANCE hinst)
 */
 static BOOL InstallLinkDelegate(void);
 
-BOOL Preview_SetHtml(HWND hwnd, const char *html)
+static IHTMLElement2 *ScrollElement(IHTMLDocument3 *document)
+{
+  IHTMLElement *root = NULL;
+  IHTMLElement2 *scroll = NULL;
+  if (SUCCEEDED(document->lpVtbl->get_documentElement(document,&root)) && root) {
+    root->lpVtbl->QueryInterface(root,&IID_IHTMLElement2,(void**)&scroll);
+    root->lpVtbl->Release(root);
+  }
+  return scroll;
+}
+
+static BOOL LoadHtml(HWND hwnd,const char *html,size_t length,const char *prefix)
 {
   /* 回归探针：和 Preview_SetContent 里那个一样，只是整页首次渲染走的是这里 */
   {
     const char *dumpPath2 = getenv("N2MD_PREVIEW_DOM");
     if (dumpPath2 && dumpPath2[0] && html) {
       FILE *fd2 = fopen(dumpPath2,"wb");
-      if (fd2) { fwrite(html,1,strlen(html),fd2); fclose(fd2); }
+      if (fd2) { fwrite(html,1,length,fd2); fclose(fd2); }
     }
   }
   IWebBrowser2 *pWB;
@@ -1143,16 +1258,20 @@ BOOL Preview_SetHtml(HWND hwnd, const char *html)
   IPersistStreamInit *pPersist = NULL;
   IStream *pStream = NULL;
   HGLOBAL hGlobal;
-  int len;
+  size_t prefixLength = prefix ? strlen(prefix) : 0;
+  size_t len = prefixLength + length;
   HRESULT hr;
 
-  if (!hwnd || !html || !g_pSite || !g_pSite->pWB)
-    return FALSE;
-
+  if (!hwnd || !len) return FALSE;
+  if (!g_pSite || g_pSite->source != (prefix != NULL)) {
+    ShowWindow(hwnd,SW_HIDE);
+    CloseBrowser();
+    if (!OpenBrowser(hwnd,prefix != NULL)) {
+      CloseBrowser();
+      return FALSE;
+    }
+  }
   pWB = g_pSite->pWB;
-  len = (int)strlen(html);
-  if (len <= 0)
-    return FALSE;
 
   /* 文档必须已建立 */
   hr = pWB->lpVtbl->get_Document(pWB, &pDisp);
@@ -1165,6 +1284,11 @@ BOOL Preview_SetHtml(HWND hwnd, const char *html)
   pDisp->lpVtbl->Release(pDisp);
   if (FAILED(hr) || !pDoc) {
     DBG("SetHtml: QI(IHTMLDocument2) failed hr=0x%08lX", (unsigned long)hr);
+    return FALSE;
+  }
+
+  if (prefix && !g_pSite->policyApplied) {
+    pDoc->lpVtbl->Release(pDoc);
     return FALSE;
   }
 
@@ -1181,7 +1305,8 @@ BOOL Preview_SetHtml(HWND hwnd, const char *html)
       pDoc->lpVtbl->Release(pDoc);
       return FALSE;
     }
-    memcpy(pDest, html, (size_t)len);
+    if (prefix) memcpy(pDest,prefix,prefixLength);
+    memcpy((char*)pDest+prefixLength,html,length);
     ((char*)pDest)[len] = '\0';
     GlobalUnlock(hGlobal);
   }
@@ -1194,6 +1319,17 @@ BOOL Preview_SetHtml(HWND hwnd, const char *html)
     return FALSE;
   }
 
+  IHTMLDocument3 *tree = NULL;
+  g_pSite->scrollTop = 0;
+  if (prefix && IsWindowVisible(hwnd) &&
+      SUCCEEDED(pDoc->lpVtbl->QueryInterface(pDoc,&IID_IHTMLDocument3,(void**)&tree))) {
+    IHTMLElement2 *scroll = ScrollElement(tree);
+    tree->lpVtbl->Release(tree);
+    if (scroll) {
+      scroll->lpVtbl->get_scrollTop(scroll,&g_pSite->scrollTop);
+      scroll->lpVtbl->Release(scroll);
+    }
+  }
   hr = pDoc->lpVtbl->QueryInterface(pDoc, &IID_IPersistStreamInit, (void**)&pPersist);
   DBG("SetHtml: QI(IPersistStreamInit) hr=0x%08lX", (unsigned long)hr);
   if (SUCCEEDED(hr)) {
@@ -1201,7 +1337,7 @@ BOOL Preview_SetHtml(HWND hwnd, const char *html)
     DBG("SetHtml: InitNew hr=0x%08lX", (unsigned long)hr);
     if (SUCCEEDED(hr)) {
       hr = pPersist->lpVtbl->Load(pPersist, pStream);
-      DBG("SetHtml: Load hr=0x%08lX (%d bytes)", (unsigned long)hr, len);
+      DBG("SetHtml: Load hr=0x%08lX (%zu bytes)", (unsigned long)hr, len);
     }
     pPersist->lpVtbl->Release(pPersist);
   }
@@ -1209,10 +1345,42 @@ BOOL Preview_SetHtml(HWND hwnd, const char *html)
   pStream->lpVtbl->Release(pStream);
   pDoc->lpVtbl->Release(pDoc);
 
-  if (SUCCEEDED(hr))
+  if (SUCCEEDED(hr) && !prefix)
     InstallLinkDelegate();
 
   return SUCCEEDED(hr);
+}
+
+BOOL Preview_SetHtml(HWND hwnd,const char *html)
+{
+  return html && LoadHtml(hwnd,html,strlen(html),NULL);
+}
+
+BOOL Preview_SetSource(HWND hwnd,const char *html,size_t length,LPCWSTR path)
+{
+  WCHAR directory[MAX_PATH],url[3*MAX_PATH+16];
+  DWORD capacity = ARRAYSIZE(url);
+  lstrcpy(directory,path);
+  PathRemoveFileSpec(directory);
+  PathAddBackslash(directory);
+  if (FAILED(UrlCreateFromPath(directory,url,&capacity,0))) return FALSE;
+  char prefix[12*MAX_PATH+256] = "\xef\xbb\xbf<!DOCTYPE html><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\">"
+                               "<meta charset=\"utf-8\"><base href=\"";
+  char *dest = prefix+strlen(prefix);
+  for (LPCWSTR start = url; *start;) {
+    LPCWSTR end = start+wcscspn(start,L"&#");
+    if (end != start) {
+      int bytes = WideCharToMultiByte(CP_UTF8,0,start,end-start,dest,sizeof(prefix)-(dest-prefix)-3,NULL,NULL);
+      if (!bytes) return FALSE;
+      dest += bytes;
+    }
+    if (!*end) break;
+    memcpy(dest,*end == L'&' ? "%26" : "%23",3);
+    dest += 3;
+    start = end+1;
+  }
+  strcpy(dest,"\">");
+  return LoadHtml(hwnd,html,length,prefix);
 }
 
 
@@ -1274,7 +1442,7 @@ done:
 
 IWebBrowser2* Preview_GetBrowser(void)
 {
-  return g_pSite ? g_pSite->pWB : NULL;
+  return g_pSite && !g_pSite->source ? g_pSite->pWB : NULL;
 }
 
 
@@ -1301,7 +1469,6 @@ BOOL Preview_SetContent(HWND hwnd, const char *fragment)
   IDispatch *pDisp = NULL;
   IHTMLDocument3 *pDoc3 = NULL;
   IHTMLElement *pEl = NULL;
-  IHTMLElement *pScrollEl = NULL;
   IHTMLElement2 *pScrollEl2 = NULL;
   BSTR bstrId = NULL, bstrHtml = NULL;
   WCHAR *pwch = NULL;
@@ -1334,11 +1501,8 @@ BOOL Preview_SetContent(HWND hwnd, const char *fragment)
     goto done;   /* 外壳还没就绪，调用方会退回去做整页加载 */
 
   /* 记下当前滚动位置（标准模式下由 documentElement 承载）*/
-  if (SUCCEEDED(pDoc3->lpVtbl->get_documentElement(pDoc3, &pScrollEl)) && pScrollEl) {
-    if (SUCCEEDED(pScrollEl->lpVtbl->QueryInterface(pScrollEl, &IID_IHTMLElement2,
-                                                     (void**)&pScrollEl2)) && pScrollEl2)
-      pScrollEl2->lpVtbl->get_scrollTop(pScrollEl2, &iScrollTop);
-  }
+  pScrollEl2 = ScrollElement(pDoc3);
+  if (pScrollEl2) pScrollEl2->lpVtbl->get_scrollTop(pScrollEl2,&iScrollTop);
 
   /* UTF-8 -> UTF-16 */
   cch = MultiByteToWideChar(CP_UTF8, 0, fragment, len, NULL, 0);
@@ -1369,7 +1533,6 @@ done:
   if (bstrId)    SysFreeString(bstrId);
   if (pwch)      free(pwch);
   if (pScrollEl2) pScrollEl2->lpVtbl->Release(pScrollEl2);
-  if (pScrollEl) pScrollEl->lpVtbl->Release(pScrollEl);
   if (pEl)       pEl->lpVtbl->Release(pEl);
   if (pDoc3)     pDoc3->lpVtbl->Release(pDoc3);
   return ok;
@@ -1452,14 +1615,7 @@ BOOL Preview_Clear(HWND hwnd)
 
 void Preview_Shutdown(void)
 {
-  if (g_pSite) {
-    /* 仅对成功激活过的控件调 Close。对未激活就失败的控件调 Close
-       可能永久阻塞（实测挂死在 message loop）。 */
-    if (bActivated && g_pSite->pOleObj)
-      g_pSite->pOleObj->lpVtbl->Close(g_pSite->pOleObj, OLECLOSE_NOSAVE);
-    g_pSite->site.lpVtbl->Release(&g_pSite->site);
-    bActivated = FALSE;
-  }
+  CloseBrowser();
   if (bComInit) {
     CoUninitialize();
     bComInit = FALSE;

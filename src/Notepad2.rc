@@ -339,7 +339,7 @@ BEGIN
     END
     POPUP "Mar&kdown"
     BEGIN
-        MENUITEM "Markdown Pre&view\tCtrl+Alt+M", IDM_VIEW_MDPREVIEW
+        MENUITEM "Markdown / HTML Pre&view\tCtrl+Alt+M", IDM_VIEW_MDPREVIEW
         MENUITEM "&Outline\tCtrl+Alt+L",        IDM_VIEW_OUTLINE
         MENUITEM "&Dark Preview",               IDM_MD_DARKPREVIEW
         MENUITEM SEPARATOR
@@ -431,8 +431,7 @@ BEGIN
         MENUITEM "C&ustomize Toolbar...",       IDM_VIEW_CUSTOMIZETB
         MENUITEM "Sh&ow Statusbar",             IDM_VIEW_STATUSBAR
         MENUITEM SEPARATOR
-        MENUITEM "&Register Explorer Context Menu", IDM_VIEW_REGCTX
-        MENUITEM "Un&register Explorer Context Menu", IDM_VIEW_UNREGCTX
+        MENUITEM "Windows Inte&gration...",     IDM_WINDOWS_INTEGRATION
         MENUITEM SEPARATOR
         MENUITEM "Save Settings On E&xit",      IDM_VIEW_SAVESETTINGS
         MENUITEM "Save Settings &Now\tF7",      IDM_VIEW_SAVESETTINGSNOW
@@ -907,6 +906,23 @@ BEGIN
     DEFPUSHBUTTON   "OK",IDOK,67,113,50,14,WS_DISABLED
     PUSHBUTTON      "Cancel",IDCANCEL,123,113,50,14
     SCROLLBAR       IDC_RESIZEGRIP,7,117,10,10
+END
+
+IDD_WINDOWS_INTEGRATION DIALOGEX 0, 0, 246, 165
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Windows Integration"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX        "File Explorer (current user)",IDC_STATIC,7,5,232,80
+    AUTOCHECKBOX    "Show notepad2md in &Open with",IDC_OPENWITH_APP,15,18,218,11
+    AUTOCHECKBOX    "Add &Edit with notepad2md to the file context menu",IDC_EXPLORER_MENU,15,33,218,11
+    AUTOCHECKBOX    "Add Markdown Document to the &New menu",IDC_NEW_MARKDOWN,15,48,218,11
+    LTEXT           "Default apps stay unchanged. Uncheck to remove.",IDC_STATIC,15,65,218,14
+    GROUPBOX        "Opening files",IDC_STATIC,7,89,232,47
+    AUTOCHECKBOX    "Open files in an existing &window",IDC_REUSE_WINDOW,15,102,218,11
+    AUTOCHECKBOX    "Switch to the existing &tab if the file is already open",IDC_LOCATE_TAB,15,117,218,11
+    DEFPUSHBUTTON   "OK",IDOK,133,144,50,14
+    PUSHBUTTON      "Cancel",IDCANCEL,189,144,50,14
 END
 
 IDD_CHANGENOTIFY DIALOGEX 0, 0, 184, 65
@@ -1643,7 +1659,7 @@ BEGIN
     IDT_FILE_BROWSE         "Browse"
     IDT_FILE_SAVE           "Save"
     IDT_FILE_RUNCURRENT     "Run Current File  (Ctrl+Shift+Enter)"
-    IDT_VIEW_MDPREVIEW      "Markdown Preview  (Ctrl+Alt+M)"
+    IDT_VIEW_MDPREVIEW      "Markdown / HTML Preview  (Ctrl+Alt+M)"
 END
 
 STRINGTABLE
@@ -1735,17 +1751,17 @@ BEGIN
     IDS_SAVEDSETTINGS       "The current program settings have been saved."
     IDS_CREATEINI_FAIL      "Error creating configuration file."
     IDS_WRITEINI_FAIL       "Error writing settings to configuration file."
-    IDS_CTXREG_OK           "notepad2md has been added to the Explorer context menu for the current user."
-    IDS_CTXREG_FAIL         "Could not register the Explorer context menu. Check your registry permissions."
-    IDS_CTXUNREG_OK         "notepad2md has been removed from the Explorer context menu."
-    IDS_CTXUNREG_FAIL       "Could not remove the Explorer context menu entry."
+    IDS_INTEGRATION_VERB     "Edit with notepad2md"
+    IDS_INTEGRATION_DOCUMENT "Markdown Document"
+    IDS_INTEGRATION_CONFLICT "An Explorer entry already exists. No entries were changed."
+    IDS_INTEGRATION_FAILED   "Windows integration could not be updated (error %u)."
     IDS_RUNCMD_RUNNING  "Running..."
     IDS_RUNCMD_DONE  "Completed"
     IDS_RUNCMD_STOPPED  "Stopped"
     IDS_RUNCMD_FAILED  "Failed"
     IDS_RUNCMD_NOMAP  "Cannot infer how to run this file."
     IDS_EXPORT_FAIL         "Error exporting style settings to ""%s""."
-    IDS_PREVIEW_ERROR       "Failed to create the Markdown preview control."
+    IDS_PREVIEW_ERROR       "Failed to create the preview control."
     IDS_PREVIEW_COPY        "Copy"
     IDS_PREVIEW_COPIED      "Copied"
     IDS_ABOUT_MODIFIEDFROM  "Based on Notepad2 4.2.25 (Florian Balmer)"
@@ -2157,9 +2173,9 @@ BEGIN
     IDS_ERR_LOAD_MEMORY     "Not enough memory to open this file.\nThe file was not opened and has not been modified."
     IDS_ERR_FILE_READBACK   "The file was read, but the editor could not hold all of its text.\nIt was not opened and has not been modified."
     IDS_WARN_SAVEEMPTY      "The document is empty, but the file on disk is not.\nSaving now will erase all of its contents. Continue?"
-    IDS_PLAINTEXT_ASK       "This file is %s. It is too large for syntax highlighting and will open in plain text mode: the syntax lexer, Markdown preview and outline will be disabled.\n\nContinue?"
+    IDS_PLAINTEXT_ASK       "This file is %s. It is too large for syntax highlighting and will open in plain text mode: the syntax lexer, preview and outline will be disabled.\n\nContinue?"
     IDS_ERR_DOC_TOOLARGE    "The document would need %s. Scintilla (this editor's text engine) stores positions in 32 bits and cannot hold 2 GB or more of text.\nThe file was not opened and has not been modified."
-    IDS_PLAINTEXT_NOPREVIEW "Markdown preview is not available in plain text mode for very large files."
+    IDS_PLAINTEXT_NOPREVIEW "Preview is not available in plain text mode for very large files."
     IDS_PLAINTEXT_NOOUTLINE "The outline is not available in plain text mode for very large files."
     IDS_PLAINTEXT_NOMD      "Markdown tools are not available in plain text mode for very large files."
     IDS_PLAINTEXT_COUNT     "Plain text mode"
@@ -2498,7 +2514,7 @@ BEGIN
     END
     POPUP "Markdown(&K)"
     BEGIN
-        MENUITEM "Markdown 预览(&V)\tCtrl+Alt+M", IDM_VIEW_MDPREVIEW
+        MENUITEM "Markdown / HTML 预览(&V)\tCtrl+Alt+M", IDM_VIEW_MDPREVIEW
         MENUITEM "大纲(&O)\tCtrl+Alt+L",           IDM_VIEW_OUTLINE
         MENUITEM "深色预览(&D)",                   IDM_MD_DARKPREVIEW
         MENUITEM SEPARATOR
@@ -2590,8 +2606,7 @@ BEGIN
         MENUITEM "自定义工具栏(&U)...",       IDM_VIEW_CUSTOMIZETB
         MENUITEM "显示状态栏(&O)",             IDM_VIEW_STATUSBAR
         MENUITEM SEPARATOR
-        MENUITEM "注册到右键菜单(&R)",           IDM_VIEW_REGCTX
-        MENUITEM "从右键菜单移除(&N)",           IDM_VIEW_UNREGCTX
+        MENUITEM "Windows 集成(&G)...",          IDM_WINDOWS_INTEGRATION
         MENUITEM SEPARATOR
         MENUITEM "退出时保存设置(&X)",      IDM_VIEW_SAVESETTINGS
         MENUITEM "立即保存设置(&N)\tF7",      IDM_VIEW_SAVESETTINGSNOW
@@ -3066,6 +3081,23 @@ BEGIN
     DEFPUSHBUTTON   "确定",IDOK,67,113,50,14,WS_DISABLED
     PUSHBUTTON      "取消",IDCANCEL,123,113,50,14
     SCROLLBAR       IDC_RESIZEGRIP,7,117,10,10
+END
+
+IDD_WINDOWS_INTEGRATION DIALOGEX 0, 0, 246, 165
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Windows 集成"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX        "资源管理器（当前用户）",IDC_STATIC,7,5,232,80
+    AUTOCHECKBOX    "在“打开方式”中显示 notepad2md(&O)",IDC_OPENWITH_APP,15,18,218,11
+    AUTOCHECKBOX    "在文件右键菜单中添加“用 notepad2md 编辑”(&E)",IDC_EXPLORER_MENU,15,33,218,11
+    AUTOCHECKBOX    "在“新建”菜单中添加“Markdown 文档”(&N)",IDC_NEW_MARKDOWN,15,48,218,11
+    LTEXT           "不更改默认应用。取消勾选即可移除。",IDC_STATIC,15,65,218,14
+    GROUPBOX        "打开文件",IDC_STATIC,7,89,232,47
+    AUTOCHECKBOX    "重用已有窗口(&W)",IDC_REUSE_WINDOW,15,102,218,11
+    AUTOCHECKBOX    "文件已打开时，切换到原标签(&T)",IDC_LOCATE_TAB,15,117,218,11
+    DEFPUSHBUTTON   "确定",IDOK,133,144,50,14
+    PUSHBUTTON      "取消",IDCANCEL,189,144,50,14
 END
 
 IDD_CHANGENOTIFY DIALOGEX 0, 0, 184, 65
@@ -3802,7 +3834,7 @@ BEGIN
     IDT_FILE_BROWSE         "Browse"
     IDT_FILE_SAVE           "Save"
     IDT_FILE_RUNCURRENT     "运行当前文件  (Ctrl+Shift+Enter)"
-    IDT_VIEW_MDPREVIEW      "Markdown 预览  (Ctrl+Alt+M)"
+    IDT_VIEW_MDPREVIEW      "Markdown / HTML 预览  (Ctrl+Alt+M)"
 END
 
 STRINGTABLE
@@ -3894,13 +3926,13 @@ BEGIN
     IDS_SAVEDSETTINGS       "当前程序设置已保存。"
     IDS_CREATEINI_FAIL      "创建配置文件时出错。"
     IDS_WRITEINI_FAIL       "将设置写入配置文件时出错。"
-    IDS_CTXREG_OK           "已将 notepad2md 添加到当前用户的资源管理器右键菜单。"
-    IDS_CTXREG_FAIL         "注册右键菜单失败，请检查注册表权限。"
-    IDS_CTXUNREG_OK         "已从右键菜单移除 notepad2md。"
-    IDS_CTXUNREG_FAIL       "移除右键菜单项失败。"
+    IDS_INTEGRATION_VERB     "用 notepad2md 编辑"
+    IDS_INTEGRATION_DOCUMENT "Markdown 文档"
+    IDS_INTEGRATION_CONFLICT "已有同名的资源管理器注册项，未更改任何注册项。"
+    IDS_INTEGRATION_FAILED   "无法更新 Windows 集成（错误 %u）。"
     IDS_SETTINGSNOTSAVED    "未找到现有配置文件。\n要保留您的样式修改，请立即保存设置 (F7)，或返回方案配置 (Ctrl+F12) 并导出您的样式。"
     IDS_EXPORT_FAIL         "导出样式设置到 ""%s""。"
-    IDS_PREVIEW_ERROR       "无法创建 Markdown 预览控件。"
+    IDS_PREVIEW_ERROR       "无法创建预览控件。"
     IDS_PREVIEW_COPY        "复制"
     IDS_PREVIEW_COPIED      "已复制"
     IDS_RUNCMD_RUNNING  "运行中…"
@@ -4318,9 +4350,9 @@ BEGIN
     IDS_ERR_LOAD_MEMORY     "内存不足，无法打开该文件。\n未打开文件，原文件未被修改。"
     IDS_ERR_FILE_READBACK   "文件已读入，但编辑器无法完整容纳其内容。\n未打开文件，原文件未被修改。"
     IDS_WARN_SAVEEMPTY      "当前文档为空，但磁盘上的文件不是空的。\n继续保存会清空该文件的全部内容。是否继续？"
-    IDS_PLAINTEXT_ASK       "文件大小为 %s，超过语法高亮的安全范围。将以纯文本模式打开：语法高亮、Markdown 预览和大纲均会关闭。\n\n是否继续？"
+    IDS_PLAINTEXT_ASK       "文件大小为 %s，超过语法高亮的安全范围。将以纯文本模式打开：语法高亮、预览和大纲均会关闭。\n\n是否继续？"
     IDS_ERR_DOC_TOOLARGE    "文档需要 %s。Scintilla（本编辑器的文本引擎）用 32 位表示位置，无法承载 2 GB 及以上的文本。\n文件未打开，原文件未被修改。"
-    IDS_PLAINTEXT_NOPREVIEW "超大文件以纯文本模式打开时，Markdown 预览不可用。"
+    IDS_PLAINTEXT_NOPREVIEW "超大文件以纯文本模式打开时，预览不可用。"
     IDS_PLAINTEXT_NOOUTLINE "超大文件以纯文本模式打开时，大纲面板不可用。"
     IDS_PLAINTEXT_NOMD      "超大文件以纯文本模式打开时，Markdown 工具不可用。"
     IDS_PLAINTEXT_COUNT     "纯文本模式"

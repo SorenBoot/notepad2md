@@ -24,6 +24,7 @@
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <commdlg.h>
+#include <ktmw32.h>
 #include <string.h>
 #include "scintilla.h"
 #include "notepad2.h"
@@ -1382,6 +1383,94 @@ BOOL FileMRUDlg(HWND hwnd,LPWSTR lpstrFile)
   else
     return FALSE;
 
+}
+
+
+INT_PTR CALLBACK WindowsIntegrationDlgProc(HWND hwnd,UINT message,WPARAM wParam,LPARAM lParam)
+{
+  extern WCHAR szIniFile2[MAX_PATH];
+  static const struct {
+    int control;
+    DWORD flag;
+    LPCWSTR setting;
+  } options[] = {
+    {IDC_OPENWITH_APP,INTEGRATE_OPENWITH},
+    {IDC_EXPLORER_MENU,INTEGRATE_CONTEXT},
+    {IDC_NEW_MARKDOWN,INTEGRATE_NEW},
+    {IDC_REUSE_WINDOW,8,L"ReuseWindow"},
+    {IDC_LOCATE_TAB,16,L"SingleFileInstance"}
+  };
+  if (message == WM_INITDIALOG) {
+    DWORD saved = GetWindowsIntegration();
+    for (int index = 0; index < COUNTOF(options); ++index) {
+      int control = options[index].control;
+      if (options[index].setting) {
+        EnableWindow(GetDlgItem(hwnd,control),*szIniFile || *szIniFile2);
+        if (*szIniFile && IniGetInt(L"Settings2",options[index].setting,0)) saved |= options[index].flag;
+      }
+      CheckDlgButton(hwnd,control,(saved & options[index].flag) ? BST_CHECKED : BST_UNCHECKED);
+    }
+    SetWindowLongPtr(hwnd,DWLP_USER,saved);
+    CenterDlgInParent(hwnd);
+    return TRUE;
+  }
+  if (message != WM_COMMAND) return FALSE;
+  if (LOWORD(wParam) == IDCANCEL) {
+    EndDialog(hwnd,IDCANCEL);
+    return TRUE;
+  }
+  if (LOWORD(wParam) != IDOK) return FALSE;
+
+  DWORD saved = GetWindowLongPtr(hwnd,DWLP_USER);
+  DWORD enabled = 0;
+  for (int index = 0; index < COUNTOF(options); ++index) {
+    if (IsDlgButtonChecked(hwnd,options[index].control)) enabled |= options[index].flag;
+  }
+  DWORD changes = saved ^ enabled;
+  const DWORD shell = INTEGRATE_OPENWITH | INTEGRATE_CONTEXT | INTEGRATE_NEW;
+  HANDLE transaction = NULL;
+  LONG error = ERROR_SUCCESS;
+  if (changes & shell) {
+    transaction = CreateTransaction(NULL,NULL,0,0,0,0,NULL);
+    if (transaction == INVALID_HANDLE_VALUE) {
+      MsgBox(MBWARN,IDS_INTEGRATION_FAILED,GetLastError());
+      return TRUE;
+    }
+    error = SetWindowsIntegration(transaction,changes & shell,enabled & shell);
+  }
+  if (!error && (changes & ~shell) && !*szIniFile) {
+    if (!CreateIniFileEx(szIniFile2)) error = dwLastIOError;
+    if (!error) {
+      lstrcpy(szIniFile,szIniFile2);
+      *szIniFile2 = 0;
+    }
+  }
+  DWORD written = 0;
+  for (int index = 0; !error && index < COUNTOF(options); ++index) {
+    DWORD flag = options[index].flag;
+    if (!options[index].setting || !(changes & flag)) continue;
+    if (!IniSetInt(L"Settings2",options[index].setting,(enabled & flag) != 0)) {
+      error = GetLastError();
+      break;
+    }
+    written |= flag;
+  }
+  if (transaction) {
+    if (!error && !CommitTransaction(transaction)) error = GetLastError();
+    if (error) RollbackTransaction(transaction);
+    CloseHandle(transaction);
+  }
+  if (error) {
+    for (int index = 0; index < COUNTOF(options); ++index) {
+      if (written & options[index].flag)
+        IniSetInt(L"Settings2",options[index].setting,(saved & options[index].flag) != 0);
+    }
+    MsgBox(MBWARN,error == ERROR_ALREADY_EXISTS ? IDS_INTEGRATION_CONFLICT : IDS_INTEGRATION_FAILED,error);
+    return TRUE;
+  }
+  if (changes & shell) SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,NULL,NULL);
+  EndDialog(hwnd,IDOK);
+  return TRUE;
 }
 
 

@@ -233,9 +233,11 @@ VOID MinimizeWndToTray(HWND hWnd);
 VOID RestoreWndFromTray(HWND hWnd);
 
 
-//==== Explorer Context Menu (HKCU-only registration) - see Helpers.c =======
-BOOL RegisterExplorerContextMenu(LPCWSTR pszExe);
-BOOL UnregisterExplorerContextMenu(VOID);
+#define INTEGRATE_OPENWITH 1
+#define INTEGRATE_CONTEXT  2
+#define INTEGRATE_NEW      4
+DWORD GetWindowsIntegration(void);
+LONG SetWindowsIntegration(HANDLE transaction,DWORD changes,DWORD enabled);
 
 
 
