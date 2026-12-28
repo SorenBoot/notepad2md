@@ -14,6 +14,7 @@
 #include "MdTools.h"
 #include "Markdown.h"
 #include "MdCmd.h"
+#include "DocTabs.h"
 
 BOOL bMdListContinue = TRUE;
 
@@ -397,8 +398,6 @@ static void MdCmd_ExportHtml(HWND hwndParent,HWND hwndEdit,LPCWSTR pszCurFile)
   WCHAR szFilter[128];
   OPENFILENAME ofn;
   char *html;
-  HANDLE h;
-  DWORD dw;
   int i;
 
   if (pszCurFile && *pszCurFile) {
@@ -419,7 +418,7 @@ static void MdCmd_ExportHtml(HWND hwndParent,HWND hwndEdit,LPCWSTR pszCurFile)
   ofn.lpstrFile = szFile;
   ofn.nMaxFile = COUNTOF(szFile);
   ofn.lpstrDefExt = L"html";
-  ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+  ofn.Flags = OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
   {
     WCHAR szDir[MAX_PATH];
     if (pszCurFile && *pszCurFile) {
@@ -435,11 +434,7 @@ static void MdCmd_ExportHtml(HWND hwndParent,HWND hwndEdit,LPCWSTR pszCurFile)
   if (!html)
     return;
   Md_StripCopyButtons(html);
-  h = CreateFile(szFile,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
-  if (h == INVALID_HANDLE_VALUE || !WriteFile(h,html,(DWORD)strlen(html),&dw,NULL))
-    MsgBox(MBWARN,IDS_EXPORT_FAIL,szFile);
-  if (h != INVALID_HANDLE_VALUE)
-    CloseHandle(h);
+  SaveExport(szFile,html,(DWORD)strlen(html),FALSE);
   Markdown_FreeHtml(html);
 }
 

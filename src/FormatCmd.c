@@ -40,8 +40,7 @@
 
 extern HWND  hwndMain;
 extern HWND  hwndEdit;
-extern int   iIndentWidth;   /* 当前文件的缩进覆盖，0 = 用 Tab 宽度 */
-extern int   iTabWidth;
+#include "DocTabs.h"
 
 /* 语法方案 -> 格式化器的 rid（不是 lexer ID：JSON 借用了 SCLEX_CPP）*/
 #define RID_HTML     63001
@@ -62,7 +61,6 @@ extern int   iTabWidth;
 //
 static int FormatKindFromLexer(void)
 {
-  extern PEDITLEXER pLexCurrent;
 
   if (!pLexCurrent)
     return FMT_KIND_NONE;
@@ -91,7 +89,6 @@ static int FormatKindFromLexer(void)
 //
 static int FormatLexerIsPlain(void)
 {
-  extern PEDITLEXER pLexCurrent;
   extern EDITLEXER  lexDefault;
 
   return (pLexCurrent == &lexDefault);
@@ -250,7 +247,7 @@ void FormatDoCmd(HWND hwnd,int iCmd)
 
   /* 缩进宽度：跟 Notepad2 自己的算法一致 —— 文件的缩进覆盖优先，
      没有就用 Tab 宽度（SCI_SETINDENT / SCI_SETTABWIDTH 也是这么给的）*/
-  iIndent = iIndentWidth ? iIndentWidth : iTabWidth;
+  iIndent = boundDoc->view.indentWidth ? boundDoc->view.indentWidth : boundDoc->view.tabWidth;
   if (iIndent < FMT_INDENT_MIN) iIndent = FMT_INDENT_MIN;
   if (iIndent > FMT_INDENT_MAX) iIndent = FMT_INDENT_MAX;
   style.iIndent = iIndent;

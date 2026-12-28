@@ -1160,7 +1160,7 @@ NUMLEXERS_COMPILE_ASSERT(sizeof(pLexArray) / sizeof(pLexArray[0]) == NUMLEXERS,
 
 
 // Currently used lexer
-PEDITLEXER pLexCurrent = &lexDefault;
+#include "DocTabs.h"
 COLORREF crCustom[16];
 BOOL bUse2ndDefaultStyle;
 BOOL fStylesModified = FALSE;
@@ -1542,12 +1542,7 @@ static BOOL Style_KeepsSyntaxBackground(PEDITLEXER pLex,int iStyle)
 void Style_SetLexer(HWND hwnd,PEDITLEXER pLexNew)
 {
   int i;
-  //WCHAR *p;
-  int rgb;
-  int iValue;
-  int iIdx;
   int iStyleBits;
-  WCHAR wchCaretStyle[64] = L"";
 
   // Select default if NULL is specified
   if (!pLexNew)
@@ -1556,7 +1551,7 @@ void Style_SetLexer(HWND hwnd,PEDITLEXER pLexNew)
   /* P3: plain text mode never runs a lexer, even if the extension, a file
      variable or the user picks one. */
   if (bPlainTextMode)
-    pLexNew = pLexArray[iDefaultLexer];
+    pLexNew = &lexDefault;
 
   // Lexer
   SendMessage(hwnd,SCI_SETLEXER,pLexNew->iLexer,0);
@@ -1583,15 +1578,23 @@ void Style_SetLexer(HWND hwnd,PEDITLEXER pLexNew)
   for (i = 0; i < 9; i++)
     SendMessage(hwnd,SCI_SETKEYWORDS,i,(LPARAM)pLexNew->pKeyWords->pszKeyWords[i]);
 
+  SendMessage(hwnd,SCI_CLEARDOCUMENTSTYLE,0,0);
+  Style_ApplyView(hwnd,pLexNew);
+  EditColouriseDocument(hwnd);
+  pLexCurrent = pLexNew;
+}
+
+void Style_ApplyView(HWND hwnd,PEDITLEXER pLexNew)
+{
+  int i, rgb, iValue, iIdx;
+  WCHAR wchCaretStyle[64] = L"";
+
   // Use 2nd default style
   iIdx = (bUse2ndDefaultStyle) ? 12 : 0;
 
   // Font quality setup, check availability of Consolas
   Style_SetFontQuality(hwnd,lexDefault.Styles[0+iIdx].szValue);
   fIsConsolasAvailable = IsFontAvailable(L"Consolas");
-
-  // Clear
-  SendMessage(hwnd,SCI_CLEARDOCUMENTSTYLE,0,0);
 
   // Default Values are always set
   SendMessage(hwnd,SCI_STYLERESETDEFAULT,0,0);
@@ -1887,10 +1890,6 @@ void Style_SetLexer(HWND hwnd,PEDITLEXER pLexNew)
     }
   }
 
-  EditColouriseDocument(hwnd);
-
-  // Save current lexer
-  pLexCurrent = pLexNew;
 }
 
 
@@ -2040,7 +2039,6 @@ PEDITLEXER __fastcall Style_MatchLexer(LPCWSTR lpszMatch,BOOL bCheckNames)
 //
 extern int fNoHTMLGuess;
 extern int fNoCGIGuess;
-extern FILEVARS fvCurFile;
 
 void Style_SetLexerFromFile(HWND hwnd,LPCWSTR lpszFile)
 {

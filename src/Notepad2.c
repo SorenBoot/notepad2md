@@ -45,6 +45,8 @@
 #include "TextCmd.h"
 #include "StatusInfo.h"
 #include "MdCmd.h"
+#include "DocTabs.h"
+#include "TabBar.h"
 
 
 
@@ -54,6 +56,7 @@
 *
 */
 HWND      hwndStatus;
+static HWND hwndTabs;
 HWND      hwndToolbar;
 HWND      hwndReBar;
 HWND      hwndEdit;
@@ -115,37 +118,38 @@ WCHAR      tchToolbarBitmap[MAX_PATH];
 WCHAR      tchToolbarBitmapHot[MAX_PATH];
 WCHAR      tchToolbarBitmapDisabled[MAX_PATH];
 int       iPathNameFormat;
-BOOL      fWordWrap;
+#define fWordWrap (boundDoc->view.wrap)
 BOOL      fWordWrapG;
 int       iWordWrapMode;
 int       iWordWrapIndent;
 int       iWordWrapSymbols;
 BOOL      bShowWordWrapSymbols;
 BOOL      bMatchBraces;
-BOOL      bPlainTextMode = FALSE;   /* > 1 GiB document: no lexer/preview/outline */
 int       iLargeFileColouriseMB = 5;   /* MB; >= this uses visible-window styling */
 BOOL      bHiliteWord;      /* 双击选词后高亮全文档同词 */
 BOOL      bShowInvisible;   /* 用红框标出零宽 / 双向控制等不可见字符 */
 BOOL      bShowWordCount;   /* 状态栏显示字数 / 选区数字统计 */
-static size_t nEolCrlf, nEolLf, nEolCr;   /* 最近一次统计的各类换行符个数 */
+#define nEolCrlf (boundDoc->crlf)
+#define nEolLf (boundDoc->lf)
+#define nEolCr (boundDoc->cr)
 BOOL      bAutoIndent;
 BOOL      bAutoCloseTags;
 BOOL      bShowIndentGuides;
 BOOL      bHiliteCurrentLine;
-BOOL      bTabsAsSpaces;
+#define bTabsAsSpaces (boundDoc->view.spaces)
 BOOL      bTabsAsSpacesG;
-BOOL      bTabIndents;
+#define bTabIndents (boundDoc->view.tabIndents)
 BOOL      bTabIndentsG;
 BOOL      bBackspaceUnindents;
-int       iTabWidth;
+#define iTabWidth (boundDoc->view.tabWidth)
 int       iTabWidthG;
-int       iIndentWidth;
+#define iIndentWidth (boundDoc->view.indentWidth)
 int       iIndentWidthG;
 BOOL      bMarkLongLines;
-int       iLongLinesLimit;
+#define iLongLinesLimit (boundDoc->view.edge)
 int       iLongLinesLimitG;
 int       iLongLineMode;
-int       iWrapCol = 0;
+#define iWrapCol (boundDoc->view.wrapColumn)
 BOOL      bShowSelectionMargin;
 BOOL      bShowLineNumbers;
 BOOL      bViewWhiteSpace;
@@ -165,7 +169,7 @@ int       iPrintColor;
 int       iPrintZoom;
 RECT      pagesetupMargin;
 BOOL      bSaveBeforeRunningTools;
-int       iFileWatchingMode;
+#define iFileWatchingMode (boundDoc->watch)
 BOOL      bResetFileWatching;
 DWORD     dwFileCheckInverval;
 DWORD     dwAutoReloadTimeout;
@@ -182,6 +186,9 @@ HWND      hwndPreview = NULL;      /* MSHTML 预览窗格（隐藏时不显示�
 HWND      hwndOutline = NULL;      /* 大纲面板 */
 BOOL      bShowPreview = FALSE;    /* 预览是否可见 */
 BOOL      bShowOutline = FALSE;    /* 大纲面板是否可见 */
+static BOOL outlinePreference, previewPreference;
+static UINT_PTR outlineGeneration, previewGeneration;
+static ULONGLONG outlineRevision, previewRevision;
 BOOL      bPreviewInited = FALSE;  /* 预览模块是否初始化成功 */
 BOOL      bPreviewDocLoaded = FALSE; /* CSS 外壳文档是否已灌入控件 */
 HWND      hwndSplitBar = NULL;     /* 编辑区/预览之间的分隔条 */
@@ -234,13 +241,12 @@ LPMRULIST  mruFind;
 LPMRULIST  mruReplace;
 
 DWORD     dwLastIOError;
-WCHAR      szCurFile[MAX_PATH+40];
-FILEVARS   fvCurFile;
-BOOL      bModified;
-BOOL      bReadOnly = FALSE;
-int       iEncoding;
-int       iOriginalEncoding;
-int       iEOLMode;
+#define szCurFile (boundDoc->path)
+#define bModified (boundDoc->modified)
+#define bReadOnly (boundDoc->readOnly)
+#define iEncoding (boundDoc->encoding)
+#define iOriginalEncoding (boundDoc->original)
+#define iEOLMode (boundDoc->eol)
 
 int       iDefaultCodePage;
 int       iDefaultCharSet;
@@ -254,13 +260,18 @@ BOOL      bLastCopyFromMe = FALSE;
 DWORD     dwLastCopyTime;
 
 UINT      uidsAppTitle = IDS_APPTITLE;
-WCHAR     szTitleExcerpt[128] = L"";
+#define szTitleExcerpt (boundDoc->excerpt)
 int       fKeepTitleExcerpt = 0;
 
-HANDLE    hChangeHandle = NULL;
-BOOL      bRunningWatch = FALSE;
-BOOL      dwChangeNotifyTime = 0;
-WIN32_FIND_DATA fdCurFile;
+typedef struct WATCHDIR {
+  struct WATCHDIR *next;
+  WCHAR path[MAX_PATH];
+  HANDLE handle;
+  BOOL used;
+} WATCHDIR;
+static WATCHDIR *watchDirs;
+static void StopWatching(void);
+static void CheckDocument(DOCSTATE *doc);
 
 UINT      msgTaskbarCreated = 0;
 
@@ -639,6 +650,7 @@ HWND InitInstance(HINSTANCE hInstance,LPSTR pszCmdLine,int nCmdShow)
 
   // Current file information -- moved in front of ShowWindow()
   FileLoad(TRUE,TRUE,FALSE,FALSE,L"");
+  activeDoc->revision = 0;
 
   if (!flagStartAsTrayIcon) {
     ShowWindow(hwndMain,nCmdShow);
@@ -674,6 +686,7 @@ HWND InitInstance(HINSTANCE hInstance,LPSTR pszCmdLine,int nCmdShow)
     }
     GlobalFree(lpFileArg);
 
+    if (!bOpened) flagLexerSpecified = flagSetEncoding = flagSetEOLMode = flagJumpTo = flagMatchText = 0;
     if (bOpened) {
       if (flagChangeNotify == 1) {
         iFileWatchingMode = 0;
@@ -776,7 +789,7 @@ HWND InitInstance(HINSTANCE hInstance,LPSTR pszCmdLine,int nCmdShow)
     hwndNextCBChain = SetClipboardViewer(hwndMain);
     uidsAppTitle = IDS_APPTITLE_PASTEBOARD;
     SetWindowTitle(hwndMain,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-      iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+      iPathNameFormat,DocDirty(boundDoc),
       IDS_READONLY,bReadOnly,szTitleExcerpt);
     bLastCopyFromMe = FALSE;
 
@@ -787,10 +800,10 @@ HWND InitInstance(HINSTANCE hInstance,LPSTR pszCmdLine,int nCmdShow)
   // check if a lexer was specified from the command line
   if (flagLexerSpecified) {
     if (lpSchemeArg) {
-      Style_SetLexerFromName(hwndEdit,szCurFile,lpSchemeArg);
+      if (!bPlainTextMode) Style_SetLexerFromName(hwndEdit,szCurFile,lpSchemeArg);
       LocalFree(lpSchemeArg);
     }
-    else if (iInitialLexer >=0 && iInitialLexer < NUMLEXERS)
+    else if (!bPlainTextMode && iInitialLexer >=0 && iInitialLexer < NUMLEXERS)
       Style_SetLexerFromID(hwndEdit,iInitialLexer);
     flagLexerSpecified = 0;
   }
@@ -822,9 +835,121 @@ HWND InitInstance(HINSTANCE hInstance,LPSTR pszCmdLine,int nCmdShow)
 //  Messages are distributed to the MsgXXX-handlers
 //
 //
+typedef struct {
+  UINT_PTR timer, owner, generation;
+  ULONGLONG revision;
+} DOCDELAY;
+
+static DOCDELAY pendingPreview, pendingStats, pendingEol;
+
+static void CancelDelay(DOCDELAY *delay)
+{
+  if (delay->timer) KillTimer(hwndMain,delay->timer);
+  delay->timer = 0;
+}
+
+static void Schedule(DOCDELAY *delay,UINT timeout)
+{
+  static UINT_PTR serial = 0x10000;
+  CancelDelay(delay);
+  *delay = (DOCDELAY){SetTimer(hwndMain,++serial,timeout,NULL),activeDoc->id,docGeneration,activeDoc->revision};
+}
+
+static BOOL Due(DOCDELAY *delay,UINT_PTR timer)
+{
+  if (!timer || timer != delay->timer) return FALSE;
+  if (docBusy && delay != &pendingEol) return FALSE;
+  CancelDelay(delay);
+  return !docFailed && !docBusy && delay->owner == activeDoc->id &&
+    delay->generation == docGeneration && delay->revision == activeDoc->revision;
+}
+
+void DocUnbind(void)
+{
+  CancelDelay(&pendingPreview);
+  CancelDelay(&pendingStats);
+  CancelDelay(&pendingEol);
+  if (IsWindow(hDlgFindReplace)) DestroyWindow(hDlgFindReplace);
+  hDlgFindReplace = NULL;
+}
+
+void DocRefresh(void)
+{
+  TabBarRefresh();
+  RunCmd_SetCurrentFile(szCurFile);
+  SetDlgItemText(hwndMain,IDC_FILENAME,szCurFile);
+  SetWindowTitle(hwndMain,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
+    iPathNameFormat,DocDirty(boundDoc),IDS_READONLY,bReadOnly,szTitleExcerpt);
+  UpdateLineNumberWidth();
+  UpdateToolbar();
+  UpdateStatusCounts(TRUE);
+  UpdateStatusbar();
+}
+
+static BOOL SaveDocument(BOOL always,BOOL ask,BOOL saveAs,BOOL copy);
+
+static BOOL ConfirmClose(DOCSTATE *doc)
+{
+  BY_HANDLE_FILE_INFORMATION now;
+  if (*doc->path) {
+    if (!DiskRead(doc->path,&now)) {
+      MsgBox(MBWARN,IDS_DISK_UNKNOWN,doc->path);
+      return FALSE;
+    }
+    if (!now.dwFileAttributes) doc->deleted = TRUE;
+  }
+  if (!DocDirty(doc) && !doc->deleted) return TRUE;
+  return DocActivate(doc->id) && SaveDocument(TRUE,TRUE,FALSE,FALSE);
+}
+
+static BOOL ConfirmWindow(void)
+{
+  docBusy = TRUE;
+  size_t count = 0;
+  for (DOCSTATE *doc = firstDoc; doc; doc = doc->next) ++count;
+  struct CloseItem { UINT_PTR id; ULONGLONG revision; BOOL deleted; };
+  struct CloseItem *items = LocalAlloc(LPTR,count*sizeof(*items));
+  BOOL ok = items != NULL;
+  size_t index = 0;
+  for (DOCSTATE *doc = firstDoc; doc && ok; doc = doc->next) items[index++].id = doc->id;
+  for (index = 0; index < count && ok; ++index) {
+    DOCSTATE *doc = DocFind(items[index].id);
+    ok = ConfirmClose(doc);
+    items[index].revision = doc->revision;
+    items[index].deleted = doc->deleted;
+  }
+  if (ok) ok = RunCmd_ConfirmClose(0);
+  for (index = 0; index < count && ok; ++index) {
+    DOCSTATE *doc = DocFind(items[index].id);
+    if (items[index].revision != doc->revision) {
+      ok = FALSE;
+      break;
+    }
+    if (!*doc->path || items[index].deleted) continue;
+    BY_HANDLE_FILE_INFORMATION now;
+    if (doc->deleted || !DiskRead(doc->path,&now) || !now.dwFileAttributes) ok = ConfirmClose(doc);
+  }
+  LocalFree(items);
+  docBusy = FALSE;
+  return ok;
+}
+
 LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
 {
   static BOOL bShutdownOK;
+
+  if (docBusy || docFailed) {
+    switch (umsg) {
+      case WM_DROPFILES: DragFinish((HDROP)wParam); return 0;
+      case WM_TAB_CLOSE: case WM_TAB_ACTIVATE: case WM_TAB_MOVE:
+      case WM_COMMAND: case WM_CLOSE: case WM_QUERYENDSESSION:
+      case WM_CHANGENOTIFY: case WM_SYSCOLORCHANGE:
+        return FALSE;
+      case WM_COPYDATA:
+        if (((PCOPYDATASTRUCT)lParam)->dwData != DATA_QUERY_DOCUMENT) return DOCUMENT_BUSY;
+        break;
+    }
+  }
 
   switch(umsg)
   {
@@ -844,18 +969,34 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
     case WM_WINDOWPOSCHANGED:
       return DefWindowProc(hwnd,umsg,wParam,lParam);
 
+    case WM_TAB_CLOSE:
+    case WM_TAB_ACTIVATE:
+    case WM_TAB_MOVE: {
+      if (flagPasteBoard) return FALSE;
+      docBusy = TRUE;
+      BOOL ok = TRUE;
+      if (umsg == WM_TAB_MOVE) DocMove(wParam,lParam);
+      if (umsg == WM_TAB_ACTIVATE) ok = DocActivate(wParam);
+      if (umsg == WM_TAB_CLOSE) ok = DocClose(wParam);
+      docBusy = FALSE;
+      TabBarRefresh();
+      if (!docFailed) SetFocus(hwndEdit);
+      return ok;
+    }
+
     case WM_CREATE:
       return MsgCreate(hwnd,wParam,lParam);
 
 
     case WM_DESTROY:
     case WM_ENDSESSION:
+      if (umsg == WM_ENDSESSION && !wParam) return 0;
       if (!bShutdownOK) {
 
         WINDOWPLACEMENT wndpl;
 
         // Terminate file watching
-        InstallFileWatching(NULL);
+        StopWatching();
 
         // notepad2md: stop running child process, drop its buffers
         RunCmd_Shutdown();
@@ -891,6 +1032,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
 
         // Terminate clipboard watching
         if (flagPasteBoard) {
+          dwLastCopyTime = 0;
           KillTimer(hwnd,ID_PASTEBOARDTIMER);
           ChangeClipboardChain(hwnd,hwndNextCBChain);
         }
@@ -901,6 +1043,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
 
         // call SaveSettings() when hwndToolbar is still valid
         SaveSettings(FALSE);
+        DocShutdown();
 
         if (lstrlen(szIniFile) != 0) {
 
@@ -938,16 +1081,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
 
 
     case WM_CLOSE:
-      if (FileSave(FALSE,TRUE,FALSE,FALSE))
+      if (ConfirmWindow())
         DestroyWindow(hwnd);
       break;
 
 
     case WM_QUERYENDSESSION:
-      if (FileSave(FALSE,TRUE,FALSE,FALSE))
-        return TRUE;
-      else
-        return FALSE;
+      return ConfirmWindow();
 
 
     // Reinitialize theme-dependent values and resize windows
@@ -959,8 +1099,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
     // update Scintilla colors
     case WM_SYSCOLORCHANGE:
       {
-        extern PEDITLEXER pLexCurrent;
-        Style_SetLexer(hwndEdit,pLexCurrent);
+        Style_ApplyView(hwndEdit,pLexCurrent);
         return DefWindowProc(hwnd,umsg,wParam,lParam);
       }
 
@@ -969,11 +1108,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
     //  break;
 
     case WM_TIMER:
-      if (wParam == ID_PREVIEWTIMER) {
+      if (Due(&pendingPreview,wParam)) {
+        docBusy = TRUE;
         if (bShowPreview && IsWindow(hwndPreview))
           PreviewUpdate();
         if (bShowOutline && IsWindow(hwndOutline))
           OutlineUpdate();
+        docBusy = FALSE;
       }
       else if (wParam == ID_RUNCMDTIMER)
         RunCmd_Flush();
@@ -981,13 +1122,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
         RunCmd_OnDomTimer(hwnd);
       else if (wParam == ID_RUNCMDINTIMER)
         RunCmd_OnInputTimer(hwnd);
-      else if (wParam == ID_STATSTIMER) {
-        KillTimer(hwnd,ID_STATSTIMER);
+      else if (Due(&pendingStats,wParam)) {
         UpdateStatusCounts(TRUE);
       }
-      else if (wParam == ID_EOLCLICKTIMER) {
-        KillTimer(hwnd,ID_EOLCLICKTIMER);
+      else if (Due(&pendingEol,wParam)) {
+        docBusy = TRUE;
         StatusEolClick();
+        docBusy = FALSE;
       }
       break;
 
@@ -997,7 +1138,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
       break;
 
     case WM_RUNCMD_DONE:
-      RunCmd_OnDoneMessage(wParam);
+      RunCmd_OnDoneMessage(wParam,lParam);
       break;
 
     case WM_UPDATECHECK_DONE:
@@ -1034,19 +1175,20 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
 
         //SetForegroundWindow(hwnd);
 
-        DragQueryFile(hDrop,0,szBuf,COUNTOF(szBuf));
-
-        if (PathIsDirectory(szBuf)) {
+        UINT count = DragQueryFile(hDrop,UINT_MAX,NULL,0);
+        docBusy = TRUE;
+        for (UINT index = 0; index < count && !docFailed; ++index) {
+          if (DragQueryFile(hDrop,index,NULL,0) >= MAX_PATH) continue;
+          DragQueryFile(hDrop,index,szBuf,COUNTOF(szBuf));
+          if (!PathIsDirectory(szBuf)) {
+            FileLoad(FALSE,FALSE,FALSE,FALSE,szBuf);
+            continue;
+          }
           WCHAR tchFile[MAX_PATH];
           if (OpenFileDlg(hwndMain,tchFile,COUNTOF(tchFile),szBuf))
             FileLoad(FALSE,FALSE,FALSE,FALSE,tchFile);
         }
-
-        else
-          FileLoad(FALSE,FALSE,FALSE,FALSE,szBuf);
-
-        if (DragQueryFile(hDrop,(UINT)(-1),NULL,0) > 1)
-          MsgBox(MBINFO,IDS_ERR_DROP);
+        docBusy = FALSE;
 
         DragFinish(hDrop);
       }
@@ -1056,15 +1198,41 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
     case WM_COPYDATA:
       {
         PCOPYDATASTRUCT pcds = (PCOPYDATASTRUCT)lParam;
+        if (flagPasteBoard) return FALSE;
+        if (pcds->dwData == DATA_QUERY_DOCUMENT) {
+          LPCWSTR path = pcds->lpData;
+          if (pcds->cbData < sizeof(WCHAR) || pcds->cbData > MAX_PATH*sizeof(WCHAR) ||
+              pcds->cbData % sizeof(WCHAR) || path[pcds->cbData/sizeof(WCHAR)-1]) return FALSE;
+          BY_HANDLE_FILE_INFORMATION info;
+          DiskRead(path,&info);
+          return DocByPath(path,&info) ? DOCUMENT_FOUND : FALSE;
+        }
 
         // Reset Change Notify
         //bPendingChangeNotify = FALSE;
 
         SetDlgItemInt(hwnd,IDC_REUSELOCK,GetTickCount(),FALSE);
 
-        if (pcds->dwData == DATA_NOTEPAD2_PARAMS) {
+        if (pcds->dwData == DATA_NOTEPAD2_PARAMS || pcds->dwData == DATA_ACTIVATE_DOCUMENT) {
+          if (pcds->cbData < sizeof(NP2PARAMS) || pcds->cbData % sizeof(WCHAR)) return FALSE;
+          const NP2PARAMS *request = pcds->lpData;
+          if ((request->iSrcEncoding != CPI_NONE && !Encoding_IsValid(request->iSrcEncoding)) ||
+              (UINT)request->flagSetEncoding > IDM_ENCODING_UTF8SIGN-IDM_ENCODING_ANSI+1 ||
+              (UINT)request->flagSetEOLMode > IDM_LINEENDINGS_CR-IDM_LINEENDINGS_CRLF+1) return FALSE;
+          size_t space = (pcds->cbData - offsetof(NP2PARAMS,wchData))/sizeof(WCHAR);
+          size_t length = wcsnlen(&request->wchData,space);
+          if (length >= space || length >= MAX_PATH) return FALSE;
+          size_t titleOffset = length+1;
+          if (request->flagLexerSpecified && request->iInitialLexer < 0) {
+            titleOffset += wcsnlen(&request->wchData+titleOffset,space-titleOffset)+1;
+            if (titleOffset > space) return FALSE;
+          }
+          if (request->flagTitleExcerpt && wcsnlen(&request->wchData+titleOffset,space-titleOffset) == space-titleOffset) return FALSE;
           LPNP2PARAMS params = LocalAlloc(LPTR,pcds->cbData);
+          if (!params) return FALSE;
           CopyMemory(params,pcds->lpData,pcds->cbData);
+          BOOL bOpened = !params->flagFileSpecified;
+          docBusy = TRUE;
 
           if (params->flagLexerSpecified)
             flagLexerSpecified = 1;
@@ -1074,10 +1242,15 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
 
           if (params->flagFileSpecified) {
 
-            BOOL bOpened = FALSE;
             iSrcEncoding = params->iSrcEncoding;
 
-            if (PathIsDirectory(&params->wchData)) {
+            if (pcds->dwData == DATA_ACTIVATE_DOCUMENT) {
+              BY_HANDLE_FILE_INFORMATION info;
+              DiskRead(&params->wchData,&info);
+              DOCSTATE *target = DocByPath(&params->wchData,&info);
+              bOpened = target && DocActivate(target->id);
+            }
+            else if (PathIsDirectory(&params->wchData)) {
               WCHAR tchFile[MAX_PATH];
               if (OpenFileDlg(hwndMain,tchFile,COUNTOF(tchFile),&params->wchData))
                 bOpened = FileLoad(FALSE,FALSE,FALSE,FALSE,tchFile);
@@ -1101,38 +1274,28 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
 
               if (0 != params->flagSetEncoding) {
                 flagSetEncoding = params->flagSetEncoding;
-                SendMessage(
-                  hwnd,
-                  WM_COMMAND,
-                  MAKELONG(IDM_ENCODING_ANSI + flagSetEncoding -1,1),
-                  0);
+                MsgCommand(hwnd,MAKELONG(IDM_ENCODING_ANSI + flagSetEncoding -1,1),0);
                 flagSetEncoding = 0;
               }
 
               if (0 != params->flagSetEOLMode) {
                 flagSetEOLMode = params->flagSetEOLMode;
-                SendMessage(
-                  hwndMain,
-                  WM_COMMAND,
-                  MAKELONG(IDM_LINEENDINGS_CRLF + flagSetEOLMode -1,1),
-                  0);
+                MsgCommand(hwndMain,MAKELONG(IDM_LINEENDINGS_CRLF + flagSetEOLMode -1,1),0);
                 flagSetEOLMode = 0;
               }
 
-              if (params->flagLexerSpecified) {
+              if (params->flagLexerSpecified && !bPlainTextMode) {
                 if (params->iInitialLexer < 0) {
-                  WCHAR wchExt[32] = L".";
-                  lstrcpyn(CharNext(wchExt),StrEnd(&params->wchData)+1,30);
-                  Style_SetLexerFromName(hwndEdit,&params->wchData,wchExt);
+                  Style_SetLexerFromName(hwndEdit,szCurFile,&params->wchData+length+1);
                 }
                 else if (params->iInitialLexer >=0 && params->iInitialLexer < NUMLEXERS)
                   Style_SetLexerFromID(hwndEdit,params->iInitialLexer);
               }
 
               if (params->flagTitleExcerpt) {
-                lstrcpyn(szTitleExcerpt,StrEnd(&params->wchData)+1,COUNTOF(szTitleExcerpt));
+                lstrcpyn(szTitleExcerpt,&params->wchData+titleOffset,COUNTOF(szTitleExcerpt));
                 SetWindowTitle(hwnd,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-                  iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+                  iPathNameFormat,DocDirty(boundDoc),
                   IDS_READONLY,bReadOnly,szTitleExcerpt);
               }
             }
@@ -1140,7 +1303,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
             iSrcEncoding = -1;
           }
 
-          if (params->flagJumpTo) {
+          if (bOpened && params->flagJumpTo) {
             if (params->iInitialLine == 0)
               params->iInitialLine = 1;
             EditJumpTo(hwndEdit,params->iInitialLine,params->iInitialColumn);
@@ -1152,10 +1315,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
 
           LocalFree(params);
 
+          TabBarRefresh();
           UpdateStatusbar();
+          docBusy = FALSE;
+          return bOpened;
         }
       }
-      return TRUE;
+      return FALSE;
 
 
     case WM_CONTEXTMENU:
@@ -1225,10 +1391,38 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
 
 
     case WM_NOTIFY:
+      if (((NMHDR*)lParam)->hwndFrom == hwndEdit) {
+        struct SCNotification *event = (struct SCNotification*)lParam;
+        if (event->nmhdr.code == SCN_PAINTED) DocPainted();
+        if (event->nmhdr.code == SCN_MODIFIED &&
+            (event->modificationType & (SC_MOD_INSERTTEXT|SC_MOD_DELETETEXT))) {
+          ++boundDoc->revision;
+          if (activeDoc == boundDoc && !bPlainTextMode) {
+            Schedule(&pendingStats,250);
+            if (bShowPreview || bShowOutline) Schedule(&pendingPreview,120);
+          }
+        }
+        if (event->nmhdr.code == SCN_SAVEPOINTLEFT) bModified = TRUE;
+        if (event->nmhdr.code == SCN_SAVEPOINTREACHED) bModified = FALSE;
+        if (!docBusy && (event->nmhdr.code == SCN_SAVEPOINTLEFT || event->nmhdr.code == SCN_SAVEPOINTREACHED))
+          TabBarRefresh();
+        if (docBusy || docFailed) return 0;
+      }
       return MsgNotify(hwnd,wParam,lParam);
 
 
     case WM_COMMAND:
+      if ((LOWORD(wParam) >= IDM_ENCODING_ANSI && LOWORD(wParam) <= IDM_ENCODING_UTF8SIGN) ||
+          LOWORD(wParam) == IDM_ENCODING_SELECT || LOWORD(wParam) == IDM_ENCODING_RECODE ||
+          LOWORD(wParam) == IDM_FILE_REVERT || LOWORD(wParam) == IDM_FILE_RECENT ||
+          LOWORD(wParam) == IDM_MD_EXPORTHTML || LOWORD(wParam) == IDM_FILE_RUNCURRENT ||
+          LOWORD(wParam) == IDM_FILE_OPENFAV || LOWORD(wParam) == IDM_VIEW_CHANGENOTIFY) {
+        docBusy = TRUE;
+        LRESULT result = MsgCommand(hwnd,wParam,lParam);
+        docBusy = FALSE;
+        TabBarRefresh();
+        return result;
+      }
       return MsgCommand(hwnd,wParam,lParam);
 
 
@@ -1256,53 +1450,26 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
 
 
       case WM_CHANGENOTIFY:
-          if (iFileWatchingMode == 1 || bModified || iEncoding != iOriginalEncoding)
-            SetForegroundWindow(hwnd);
-
-          if (PathFileExists(szCurFile)) {
-
-            if ((iFileWatchingMode == 2 && !bModified && iEncoding == iOriginalEncoding) ||
+        if (wParam != activeDoc->id || !activeDoc->pending || !activeDoc->watch || !IsWindowEnabled(hwnd)) return 0;
+        docBusy = TRUE;
+        activeDoc->pending = FALSE;
+        if (!activeDoc->observed.dwFileAttributes) {
+          if (MsgBox(MBYESNO,IDS_FILECHANGENOTIFY2) == IDYES)
+            SaveDocument(TRUE,FALSE,FALSE,FALSE);
+        }
+        else if ((activeDoc->watch == 2 && !DocDirty(activeDoc) && !activeDoc->deleted) ||
                  MsgBox(MBYESNO,IDS_FILECHANGENOTIFY) == IDYES) {
-
-              int iCurPos     = (int)SendMessage(hwndEdit,SCI_GETCURRENTPOS,0,0);
-              int iAnchorPos  = (int)SendMessage(hwndEdit,SCI_GETANCHOR,0,0);
-              int iVisTopLine = (int)SendMessage(hwndEdit,SCI_GETFIRSTVISIBLELINE,0,0);
-              int iDocTopLine = (int)SendMessage(hwndEdit,SCI_DOCLINEFROMVISIBLE,(WPARAM)iVisTopLine,0);
-              int iXOffset    = (int)SendMessage(hwndEdit,SCI_GETXOFFSET,0,0);
-              BOOL bIsTail    = (iCurPos == iAnchorPos) && (iCurPos == SendMessage(hwndEdit,SCI_GETLENGTH,0,0));
-
-              iWeakSrcEncoding = iEncoding;
-              if (FileLoad(TRUE,FALSE,TRUE,FALSE,szCurFile)) {
-
-                if (bIsTail && iFileWatchingMode == 2) {
-                  EditJumpTo(hwndEdit,-1,0);
-                  EditEnsureSelectionVisible(hwndEdit);
-                }
-
-                else if (SendMessage(hwndEdit,SCI_GETLENGTH,0,0) >= 4) {
-                  char tch[5] = "";
-                  SendMessage(hwndEdit,SCI_GETTEXT,5,(LPARAM)tch);
-                  if (lstrcmpiA(tch,".LOG") != 0) {
-                    int iNewTopLine;
-                    SendMessage(hwndEdit,SCI_SETSEL,iAnchorPos,iCurPos);
-                    SendMessage(hwndEdit,SCI_ENSUREVISIBLE,(WPARAM)iDocTopLine,0);
-                    iNewTopLine = (int)SendMessage(hwndEdit,SCI_GETFIRSTVISIBLELINE,0,0);
-                    SendMessage(hwndEdit,SCI_LINESCROLL,0,(LPARAM)iVisTopLine - iNewTopLine);
-                    SendMessage(hwndEdit,SCI_SETXOFFSET,(WPARAM)iXOffset,0);
-                  }
-                }
-              }
-            }
+          int pos = SendMessage(hwndEdit,SCI_GETCURRENTPOS,0,0);
+          BOOL tail = activeDoc->watch == 2 && pos == SendMessage(hwndEdit,SCI_GETANCHOR,0,0) &&
+                      pos == SendMessage(hwndEdit,SCI_GETLENGTH,0,0);
+          iWeakSrcEncoding = iEncoding;
+          if (FileLoad(TRUE,FALSE,TRUE,FALSE,szCurFile) && tail) {
+            EditJumpTo(hwndEdit,-1,0);
+            EditEnsureSelectionVisible(hwndEdit);
           }
-          else {
-
-            if (MsgBox(MBYESNO,IDS_FILECHANGENOTIFY2) == IDYES)
-              FileSave(TRUE,FALSE,FALSE,FALSE);
-          }
-
-          if (!bRunningWatch)
-            InstallFileWatching(szCurFile);
-        break;
+        }
+        docBusy = FALSE;
+        return 0;
 
 
     //// This message is posted before Notepad2 reactivates itself
@@ -1404,6 +1571,8 @@ LRESULT MsgCreate(HWND hwnd,WPARAM wParam,LPARAM lParam)
 
   // Setup edit control
   hwndEdit = EditCreate(hwnd);
+  if (hwndEdit) DocInit();
+  if (!flagPasteBoard) hwndTabs = TabBarCreate(hwnd,hInstance);
 
   // Tabs
   SendMessage(hwndEdit,SCI_SETUSETABS,!bTabsAsSpaces,0);
@@ -1558,7 +1727,7 @@ LRESULT MsgCreate(HWND hwnd,WPARAM wParam,LPARAM lParam)
   mruReplace = MRU_Create(L"Recent Replace",(/*IsWindowsNT()*/1) ? MRU_UTF8 : 0,16);
   MRU_Load(mruReplace);
 
-  if (hwndEdit == NULL || hwndEditFrame == NULL ||
+  if ((!flagPasteBoard && !hwndTabs) || hwndEdit == NULL || hwndEditFrame == NULL ||
       hwndStatus == NULL || hwndToolbar == NULL || hwndReBar == NULL)
     return(-1);
 
@@ -1893,6 +2062,22 @@ static int aiHeadingLines[MAX_SYNC_HEADINGS];
 static int iHeadingLines = 0;
 static int iLastSyncedHeading = -1;
 
+void DocLayout(void)
+{
+  iHeadingLines = 0;
+  iLastSyncedHeading = -1;
+  bPreviewDocLoaded = FALSE;
+  if (IsWindow(hwndPreview)) ShowWindow(hwndPreview,SW_HIDE);
+  if (IsWindow(hwndOutline)) Outline_Update(hwndOutline,"");
+  BOOL preview = !bPlainTextMode && (boundDoc->view.preview || RunCmd_OutputActive());
+  BOOL outline = !bPlainTextMode && boundDoc->view.outline;
+  PreviewToggle(preview);
+  OutlineToggle(outline);
+  if (preview) PreviewUpdate();
+  if (outline) OutlineUpdate();
+  RunCmd_Bind();
+}
+
 static void PreviewScanHeadings(const char *pText)
 {
   const char *p = pText;
@@ -1961,6 +2146,7 @@ static void PreviewScanHeadings(const char *pText)
 /* 编辑器纵向滚动时，把预览滚到对应标题处 */
 static void PreviewSyncScroll(void)
 {
+  if (previewGeneration != docGeneration || previewRevision != boundDoc->revision || RunCmd_OutputActive()) return;
   int iTop, iLo, iHi, iFound = -1;
 
   if (!bShowPreview || !IsWindow(hwndPreview))
@@ -2145,8 +2331,6 @@ void PreviewUpdate( void )
   int cbMd = 0;
   WCHAR wchCopy[64], wchCopied[64];
 
-  KillTimer(hwndMain,ID_PREVIEWTIMER);
-
   if (!bShowPreview || !IsWindow(hwndPreview))
     return;
 
@@ -2213,8 +2397,7 @@ void PreviewUpdate( void )
     /* 首次（或面板刚重建）：整页加载，把 CSS 外壳一并带进去 */
     pchHtml = Markdown_RenderExN(pchUtf8 ? pchUtf8 : pchText,cbMd,pszCopy,pszCopied);
     if (pchHtml) {
-      if (Preview_SetHtml(hwndPreview,pchHtml))
-        bPreviewDocLoaded = TRUE;
+      bPreviewDocLoaded = Preview_SetHtml(hwndPreview,pchHtml);
       Markdown_FreeHtml(pchHtml);
     }
   }
@@ -2225,12 +2408,19 @@ void PreviewUpdate( void )
        之前每次按键都整页重载，造成明显的白屏闪烁。 */
     pchHtml = Markdown_RenderFragmentExN(pchUtf8 ? pchUtf8 : pchText,cbMd,pszCopy,pszCopied);
     if (pchHtml) {
-      if (!Preview_SetContent(hwndPreview,pchHtml))
-        bPreviewDocLoaded = FALSE;   /* 外壳丢了，下次做整页重载 */
+      if (!Preview_SetContent(hwndPreview,pchHtml)) {
+        bPreviewDocLoaded = FALSE;
+        Schedule(&pendingPreview,120);
+      }
       Markdown_FreeHtml(pchHtml);
     }
   }
 
+  if (bPreviewDocLoaded) {
+    previewGeneration = docGeneration;
+    previewRevision = boundDoc->revision;
+    ShowWindow(hwndPreview,SW_SHOWNA);
+  }
   LocalFree(pchText);
   if (pchUtf8)
     LocalFree(pchUtf8);
@@ -2290,6 +2480,8 @@ void OutlineUpdate( void )
   }
 
   Outline_Update(hwndOutline,pchUtf8 ? pchUtf8 : pchText);
+  outlineGeneration = docGeneration;
+  outlineRevision = boundDoc->revision;
 
   LocalFree(pchText);
   if (pchUtf8)
@@ -2335,7 +2527,6 @@ void PreviewToggle( BOOL bShow )
                         hwndMain,NULL,g_hInstance,NULL);
     }
     ShowWindow(hwndSplitBar,SW_SHOW);
-    ShowWindow(hwndPreview,SW_SHOW);
   }
   else {
     if (IsWindow(hwndSplitBar))
@@ -2352,8 +2543,6 @@ void PreviewToggle( BOOL bShow )
   GetClientRect(hwndMain,&rc);
   MsgSize(hwndMain,SIZE_RESTORED,MAKELONG(rc.right,rc.bottom));
 
-  if (bShowPreview)
-    PreviewUpdate();
 }
 
 
@@ -2398,12 +2587,6 @@ void OutlineToggle( BOOL bShow )
   bShowOutline = bShow;
 
   CheckCmd(GetMenu(hwndMain),IDM_VIEW_OUTLINE,bShowOutline);
-
-  /* 立即写 ini，与 ReuseWindow 等同风格 */
-  IniSetInt(L"Settings",L"ShowOutline",bShowOutline);
-
-  if (bShowOutline)
-    OutlineUpdate();
 
   GetClientRect(hwndMain,&rc);
   MsgSize(hwndMain,SIZE_RESTORED,MAKELONG(rc.right,rc.bottom));
@@ -2455,6 +2638,12 @@ void MsgSize(HWND hwnd,WPARAM wParam,LPARAM lParam)
     cy -= (rc.bottom - rc.top);
   }
 
+  if (hwndTabs) {
+    int height = TabBarHeight();
+    SetWindowPos(hwndTabs,NULL,0,y,cx,height,SWP_NOZORDER|SWP_NOACTIVATE);
+    y += height;
+    cy -= height;
+  }
   hdwp = BeginDeferWindowPos(6);
 
   /* 大纲面板：固定在编辑区左侧，不参与编辑/预览的分栏计算。
@@ -2536,6 +2725,10 @@ void MsgInitMenu(HWND hwnd,WPARAM wParam,LPARAM lParam)
 
   i = lstrlen(szCurFile);
   EnableCmd(hmenu,IDM_FILE_REVERT,i);
+  EnableCmd(hmenu,IDM_TAB_CLOSE,!flagPasteBoard);
+  EnableCmd(hmenu,IDM_TAB_LIST,!flagPasteBoard);
+  EnableCmd(hmenu,IDM_TAB_PREVIOUS,firstDoc->next != NULL);
+  EnableCmd(hmenu,IDM_TAB_NEXT,firstDoc->next != NULL);
   EnableCmd(hmenu,IDM_FILE_LAUNCH,i);
   EnableCmd(hmenu,IDM_FILE_PROPERTIES,i);
   EnableCmd(hmenu,IDM_FILE_CREATELINK,i);
@@ -2814,6 +3007,22 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
   switch(LOWORD(wParam))
   {
 
+    case IDM_TAB_CLOSE:
+      return SendMessage(hwnd,WM_TAB_CLOSE,activeDoc->id,0);
+
+    case IDM_TAB_NEXT:
+      return SendMessage(hwnd,WM_TAB_ACTIVATE,(activeDoc->next ? activeDoc->next : firstDoc)->id,0);
+
+    case IDM_TAB_PREVIOUS: {
+      DOCSTATE *previous = firstDoc;
+      while (previous->next && previous->next != activeDoc) previous = previous->next;
+      return SendMessage(hwnd,WM_TAB_ACTIVATE,previous->id,0);
+    }
+
+    case IDM_TAB_LIST:
+      TabBarMenu();
+      break;
+
     case IDM_FILE_NEW:
       FileLoad(FALSE,TRUE,FALSE,FALSE,L"");
       break;
@@ -2830,33 +3039,13 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
 
           WCHAR tchCurFile2[MAX_PATH];
 
-          int iCurPos     = (int)SendMessage(hwndEdit,SCI_GETCURRENTPOS,0,0);
-          int iAnchorPos  = (int)SendMessage(hwndEdit,SCI_GETANCHOR,0,0);
-          int iVisTopLine = (int)SendMessage(hwndEdit,SCI_GETFIRSTVISIBLELINE,0,0);
-          int iDocTopLine = (int)SendMessage(hwndEdit,SCI_DOCLINEFROMVISIBLE,(WPARAM)iVisTopLine,0);
-          int iXOffset    = (int)SendMessage(hwndEdit,SCI_GETXOFFSET,0,0);
-
-          if ((bModified || iEncoding != iOriginalEncoding) && MsgBox(MBOKCANCEL,IDS_ASK_REVERT) != IDOK)
+          if (DocDirty(activeDoc) && MsgBox(MBOKCANCEL,IDS_ASK_REVERT) != IDOK)
             return(0);
 
           lstrcpy(tchCurFile2,szCurFile);
 
           iWeakSrcEncoding = iEncoding;
-          if (FileLoad(TRUE,FALSE,TRUE,FALSE,tchCurFile2))
-          {
-            if (SendMessage(hwndEdit,SCI_GETLENGTH,0,0) >= 4) {
-              char tch[5] = "";
-              SendMessage(hwndEdit,SCI_GETTEXT,5,(LPARAM)tch);
-              if (lstrcmpiA(tch,".LOG") != 0) {
-                int iNewTopLine;
-                SendMessage(hwndEdit,SCI_SETSEL,iAnchorPos,iCurPos);
-                SendMessage(hwndEdit,SCI_ENSUREVISIBLE,(WPARAM)iDocTopLine,0);
-                iNewTopLine = (int)SendMessage(hwndEdit,SCI_GETFIRSTVISIBLELINE,0,0);
-                SendMessage(hwndEdit,SCI_LINESCROLL,0,(LPARAM)iVisTopLine - iNewTopLine);
-                SendMessage(hwndEdit,SCI_SETXOFFSET,(WPARAM)iXOffset,0);
-              }
-            }
-          }
+          FileLoad(TRUE,FALSE,TRUE,FALSE,tchCurFile2);
         }
       }
       break;
@@ -2901,7 +3090,7 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
           bReadOnly = (dwFileAttributes & FILE_ATTRIBUTE_READONLY);
 
         SetWindowTitle(hwnd,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-          iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+          iPathNameFormat,DocDirty(boundDoc),
           IDS_READONLY,bReadOnly,szTitleExcerpt);
       }
       break;
@@ -3166,7 +3355,7 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
 
 
     case IDM_FILE_OPENFAV:
-      if (FileSave(FALSE,TRUE,FALSE,FALSE)) {
+      {
 
         WCHAR tchSelItem[MAX_PATH];
 
@@ -3220,11 +3409,9 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
 
     case IDM_FILE_RECENT:
       if (MRU_Enum(pFileMRU,0,NULL,0) > 0) {
-        if (FileSave(FALSE,TRUE,FALSE,FALSE)) {
           WCHAR tchFile[MAX_PATH];
           if (FileMRUDlg(hwnd,tchFile))
             FileLoad(TRUE,FALSE,FALSE,FALSE,tchFile);
-          }
         }
       break;
 
@@ -3258,21 +3445,15 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
           iEncoding,iNewEncoding,
           (flagSetEncoding),lstrlen(szCurFile) == 0)) {
 
-          if (SendMessage(hwndEdit,SCI_GETLENGTH,0,0) == 0) {
-            iEncoding = iNewEncoding;
+          if (!*szCurFile && !activeDoc->revision && !SendMessage(hwndEdit,SCI_GETLENGTH,0,0))
             iOriginalEncoding = iNewEncoding;
-          }
-          else {
-            if (iEncoding == CPI_DEFAULT || iNewEncoding == CPI_DEFAULT)
-              iOriginalEncoding = -1;
-            iEncoding = iNewEncoding;
-          }
+          iEncoding = iNewEncoding;
 
           UpdateToolbar();
           UpdateStatusbar();
 
           SetWindowTitle(hwnd,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-            iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+            iPathNameFormat,DocDirty(boundDoc),
             IDS_READONLY,bReadOnly,szTitleExcerpt);
         }
       }
@@ -3295,7 +3476,7 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
           if (iEncoding == CPI_UNICODEBEBOM)
             iNewEncoding = CPI_UNICODEBE;
 
-          if ((bModified || iEncoding != iOriginalEncoding) && MsgBox(MBOKCANCEL,IDS_ASK_RECODE) != IDOK)
+          if (DocDirty(activeDoc) && MsgBox(MBOKCANCEL,IDS_ASK_RECODE) != IDOK)
             return(0);
 
           if (RecodeDlg(hwnd,szCurFile,&iNewEncoding)) {
@@ -3326,7 +3507,7 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
         UpdateToolbar();
         UpdateStatusbar();
         SetWindowTitle(hwnd,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-          iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+          iPathNameFormat,DocDirty(boundDoc),
           IDS_READONLY,bReadOnly,szTitleExcerpt);
       }
       break;
@@ -4667,16 +4848,28 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
 
     case IDM_VIEW_MDPREVIEW:
       PreviewToggle(!bShowPreview);
+      if (RunCmd_OutputActive()) {
+        RunCmd_Bind();
+        break;
+      }
+      if (bShowPreview) PreviewUpdate();
+      if (!bPlainTextMode) previewPreference = activeDoc->view.preview = bShowPreview;
       break;
 
 
     case IDM_VIEW_OUTLINE:
       OutlineToggle(!bShowOutline);
+      if (bShowOutline) OutlineUpdate();
+      if (!bPlainTextMode) {
+        outlinePreference = activeDoc->view.outline = bShowOutline;
+        IniSetInt(L"Settings",L"ShowOutline",outlinePreference);
+      }
       break;
 
 
     case IDM_OUTLINE_GOTO:
       {
+        if (!bShowOutline || outlineGeneration != docGeneration || outlineRevision != activeDoc->revision) break;
         /* 大纲项被双击：lParam 是列表索引（Outline.c 发来的） */
         int idx = (int)lParam;
         int iLine = Outline_GetLine(hwndOutline,idx);
@@ -4718,7 +4911,7 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
       iPathNameFormat = 0;
       lstrcpy(szTitleExcerpt,L"");
       SetWindowTitle(hwnd,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-        iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+        iPathNameFormat,DocDirty(boundDoc),
         IDS_READONLY,bReadOnly,szTitleExcerpt);
       break;
 
@@ -4727,7 +4920,7 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
       iPathNameFormat = 1;
       lstrcpy(szTitleExcerpt,L"");
       SetWindowTitle(hwnd,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-        iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+        iPathNameFormat,DocDirty(boundDoc),
         IDS_READONLY,bReadOnly,szTitleExcerpt);
       break;
 
@@ -4736,7 +4929,7 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
       iPathNameFormat = 2;
       lstrcpy(szTitleExcerpt,L"");
       SetWindowTitle(hwnd,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-        iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+        iPathNameFormat,DocDirty(boundDoc),
         IDS_READONLY,bReadOnly,szTitleExcerpt);
       break;
 
@@ -4744,7 +4937,7 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
     case IDM_VIEW_SHOWEXCERPT:
       EditGetExcerpt(hwndEdit,szTitleExcerpt,COUNTOF(szTitleExcerpt));
       SetWindowTitle(hwnd,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-        iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+        iPathNameFormat,DocDirty(boundDoc),
         IDS_READONLY,bReadOnly,szTitleExcerpt);
       break;
 
@@ -4871,7 +5064,7 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
 
     case CMD_ESCAPE:
       /* 有进程在跑：Esc 先当「停止」（符合终端直觉），不抢原有行为 */
-      if (RunCmd_IsRunning()) {
+      if (RunCmd_OutputActive() && RunCmd_IsRunning()) {
         RunCmd_Stop();
         break;
       }
@@ -5294,7 +5487,7 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
     case CMD_TOGGLETITLE:
       EditGetExcerpt(hwndEdit,szTitleExcerpt,COUNTOF(szTitleExcerpt));
       SetWindowTitle(hwnd,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-        iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+        iPathNameFormat,DocDirty(boundDoc),
         IDS_READONLY,bReadOnly,szTitleExcerpt);
       break;
 
@@ -5626,16 +5819,6 @@ LRESULT MsgNotify(HWND hwnd,WPARAM wParam,LPARAM lParam)
             UpdateToolbar();
             UpdateStatusbar();
 
-            // Invalidate invalid selections
-            // #pragma message("TODO: Remove check for invalid selections once fixed in Scintilla")
-            if (SendMessage(hwndEdit,SCI_GETSELECTIONS,0,0) > 1 &&
-                SendMessage(hwndEdit,SCI_GETSELECTIONMODE,0,0) != SC_SEL_RECTANGLE) {
-              int iCurPos = (int)SendMessage(hwndEdit,SCI_GETCURRENTPOS,0,0);
-              SendMessage(hwndEdit,WM_CANCELMODE,0,0);
-              SendMessage(hwndEdit,SCI_CLEARSELECTIONS,0,0);
-              SendMessage(hwndEdit,SCI_SETSELECTION,(WPARAM)iCurPos,(LPARAM)iCurPos);
-            }
-
             // Brace Match
             if (bMatchBraces)
             {
@@ -5823,28 +6006,24 @@ LRESULT MsgNotify(HWND hwnd,WPARAM wParam,LPARAM lParam)
           }
           break;
 
-        case SCN_MODIFIED:
-          if (scn->modificationType & (SC_MOD_INSERTTEXT|SC_MOD_DELETETEXT))
-            SetTimer(hwnd,ID_STATSTIMER,250,NULL);
-          // fall through
         case SCN_ZOOM:
           UpdateLineNumberWidth();
           /* 预览或大纲任一可见就排一次更新，timer 里分别判断 */
           if (bShowPreview || bShowOutline)
-            SetTimer(hwnd,ID_PREVIEWTIMER,120,NULL);
+            Schedule(&pendingPreview,120);
           break;
 
         case SCN_SAVEPOINTREACHED:
           bModified = FALSE;
           SetWindowTitle(hwnd,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-            iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+            iPathNameFormat,DocDirty(boundDoc),
             IDS_READONLY,bReadOnly,szTitleExcerpt);
           break;
 
         case SCN_SAVEPOINTLEFT:
           bModified = TRUE;
           SetWindowTitle(hwnd,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-            iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+            iPathNameFormat,DocDirty(boundDoc),
             IDS_READONLY,bReadOnly,szTitleExcerpt);
           break;
       }
@@ -5903,7 +6082,7 @@ LRESULT MsgNotify(HWND hwnd,WPARAM wParam,LPARAM lParam)
             {
               case STATUS_EOLMODE:
                 if (StatusEolIsMixed())
-                  SetTimer(hwnd,ID_EOLCLICKTIMER,GetDoubleClickTime(),NULL);
+                  Schedule(&pendingEol,GetDoubleClickTime());
                 return TRUE;
 
               default:
@@ -5923,7 +6102,7 @@ LRESULT MsgNotify(HWND hwnd,WPARAM wParam,LPARAM lParam)
                 return TRUE;
 
               case STATUS_EOLMODE:
-                KillTimer(hwnd,ID_EOLCLICKTIMER);
+                CancelDelay(&pendingEol);
                 if (iEOLMode == SC_EOL_CRLF)
                   i = IDM_LINEENDINGS_CRLF;
                 else if (iEOLMode == SC_EOL_LF)
@@ -6217,14 +6396,12 @@ void LoadSettings()
   bShowStatusbar = IniSectionGetInt(pIniSection,L"ShowStatusbar",1);
   if (bShowStatusbar) bShowStatusbar = 1;
 
-  bShowPreview = IniSectionGetInt(pIniSection,L"MarkdownPreview",0);
-  if (bShowPreview) bShowPreview = 1;
+  previewPreference = IniSectionGetInt(pIniSection,L"MarkdownPreview",0) != 0;
 
   /* 面板开关也要在这里读一遍：InitInstance() 恢复面板状态时
      菜单还没初始化过，光靠 MsgInitMenu() 里那次读是读不到的 ——
      结果就是 ShowOutline 存了等于没存。 */
-  bShowOutline = IniSectionGetInt(pIniSection,L"ShowOutline",0);
-  if (bShowOutline) bShowOutline = 1;
+  outlinePreference = IniSectionGetInt(pIniSection,L"ShowOutline",0) != 0;
 
 
   cxEncodingDlg = IniSectionGetInt(pIniSection,L"EncodingDlgSizeX",256);
@@ -6428,8 +6605,8 @@ void SaveSettings(BOOL bSaveSettingsNow)
   IniSectionSetString(pIniSection,L"ToolbarButtons",tchToolbarButtons);
   IniSectionSetInt(pIniSection,L"ShowToolbar",bShowToolbar);
   IniSectionSetInt(pIniSection,L"ShowStatusbar",bShowStatusbar);
-  IniSectionSetInt(pIniSection,L"MarkdownPreview",bShowPreview);
-  IniSectionSetInt(pIniSection,L"ShowOutline",bShowOutline);
+  IniSectionSetInt(pIniSection,L"MarkdownPreview",previewPreference);
+  IniSectionSetInt(pIniSection,L"ShowOutline",outlinePreference);
   IniSectionSetInt(pIniSection,L"EncodingDlgSizeX",cxEncodingDlg);
   IniSectionSetInt(pIniSection,L"EncodingDlgSizeY",cyEncodingDlg);
   IniSectionSetInt(pIniSection,L"RecodeDlgSizeX",cxRecodeDlg);
@@ -7308,28 +7485,30 @@ void UpdateStatusbar()
 //
 void UpdateStatusCounts(BOOL bText)
 {
-  static BOOL bLastSel = TRUE;
-  static int iLastSels = -1;
   TT_COUNTS c;
   BOOL bSel;
   int iSelStart, iSelEnd, iSels;
   WCHAR tch[128], tchWords[32], tchChars[32];
 
-  if (bText) {
+  if (bPlainTextMode) {
+    GetString(IDS_PLAINTEXT_COUNT,tch,COUNTOF(tch));
+    StatusSetText(hwndStatus,STATUS_TEXTCOUNT,tch);
+    return;
+  }
+  if (bText && (!boundDoc->marked || boundDoc->eolRevision != boundDoc->revision ||
+                boundDoc->invisible != bShowInvisible)) {
     BOOL bWasMixed = StatusEolIsMixed();
     SI_CountEol(hwndEdit,&nEolCrlf,&nEolLf,&nEolCr);
     SI_MarkInvisible(hwndEdit,bShowInvisible);
+    boundDoc->eolRevision = boundDoc->revision;
+    boundDoc->marked = TRUE;
+    boundDoc->invisible = bShowInvisible;
     if (bWasMixed != StatusEolIsMixed())
       UpdateStatusbar();
   }
 
   if (!bShowStatusbar)
     return;
-  if (bPlainTextMode) {
-    GetString(IDS_PLAINTEXT_COUNT,tch,COUNTOF(tch));
-    StatusSetText(hwndStatus,STATUS_TEXTCOUNT,tch);
-    return;
-  }
   if (!bShowWordCount) {
     StatusSetText(hwndStatus,STATUS_TEXTCOUNT,L"");
     return;
@@ -7338,18 +7517,16 @@ void UpdateStatusCounts(BOOL bText)
   iSelStart = (int)SendMessage(hwndEdit,SCI_GETSELECTIONSTART,0,0);
   iSelEnd = (int)SendMessage(hwndEdit,SCI_GETSELECTIONEND,0,0);
   iSels = (int)SendMessage(hwndEdit,SCI_GETSELECTIONS,0,0);
-  // A caret move with no selection before or after keeps the document counts.
-  if (!bText && !bLastSel && iSelStart == iSelEnd && iSels == 1 && iLastSels == 1)
-    return;
-  iLastSels = iSels;
-
-  if (!SI_CountText(hwndEdit,&bSel,&c)) {
-    bLastSel = bSel;
-    GetString(IDS_SI_COUNT_SKIPPED,tch,COUNTOF(tch));
-    StatusSetText(hwndStatus,STATUS_TEXTCOUNT,tch);
+  if (iSelStart == iSelEnd && iSels == 1 && boundDoc->counted &&
+      (!bText || boundDoc->countRevision == boundDoc->revision)) {
+    StatusSetText(hwndStatus,STATUS_TEXTCOUNT,boundDoc->counts);
     return;
   }
-  bLastSel = bSel;
+
+  if (!SI_CountText(hwndEdit,&bSel,&c)) {
+    GetString(IDS_SI_COUNT_SKIPPED,tch,COUNTOF(tch));
+    goto showCounts;
+  }
   wsprintf(tchWords,L"%i",c.wordsTotal);
   FormatNumberStr(tchWords);
   wsprintf(tchChars,L"%i",c.chars);
@@ -7367,12 +7544,19 @@ void UpdateStatusCounts(BOOL bText)
       StrCatBuff(tch,tchNum,COUNTOF(tch));
     }
   }
+showCounts:
+  if (!bSel) {
+    boundDoc->counted = TRUE;
+    boundDoc->countRevision = boundDoc->revision;
+    lstrcpy(boundDoc->counts,tch);
+  }
   StatusSetText(hwndStatus,STATUS_TEXTCOUNT,tch);
 }
 
 
 BOOL StatusEolIsMixed()
 {
+  if (bPlainTextMode) return FALSE;
   return ((nEolCrlf != 0) + (nEolLf != 0) + (nEolCr != 0)) > 1;
 }
 
@@ -7394,8 +7578,7 @@ void StatusEolClick()
     return;
   SendMessage(hwndEdit,SCI_CONVERTEOLS,SendMessage(hwndEdit,SCI_GETEOLMODE,0,0),0);
   EditFixPositions(hwndEdit);
-  UpdateStatusCounts(TRUE);
-  UpdateStatusbar();
+  DocRefresh();
 }
 
 
@@ -7457,8 +7640,10 @@ BOOL FileIO(BOOL fLoad,LPCWSTR psz,BOOL bNoEncDetect,int *ienc,int *ieol,
   else
     fSuccess = EditSaveFile(hwndEdit,psz,*ienc,pbCancelDataLoss,bSaveCopy);
 
-  dwFileAttributes = GetFileAttributes(psz);
-  bReadOnly = (dwFileAttributes != INVALID_FILE_ATTRIBUTES && dwFileAttributes & FILE_ATTRIBUTE_READONLY);
+  if (fSuccess && !bSaveCopy) {
+    dwFileAttributes = GetFileAttributes(psz);
+    bReadOnly = (dwFileAttributes != INVALID_FILE_ATTRIBUTES && dwFileAttributes & FILE_ATTRIBUTE_READONLY);
+  }
 
   StatusSetSimple(hwndStatus,FALSE);
 
@@ -7468,34 +7653,22 @@ BOOL FileIO(BOOL fLoad,LPCWSTR psz,BOOL bNoEncDetect,int *ienc,int *ieol,
 }
 
 
-// Failure of a load that already cleared the editor must not leave an empty
-// document pointing at the file we just failed to read: saving would truncate it.
-static void FileResetToUntitled(void)
+static BOOL LoadDocument(BOOL,BOOL,BOOL,BOOL,LPCWSTR);
+static UINT untitledCount;
+
+BOOL DocClose(UINT_PTR id)
 {
-  bPlainTextMode = FALSE;
-  lstrcpy(szCurFile,L"");
-  RunCmd_SetCurrentFile(L"");
-  SetDlgItemText(hwndMain,IDC_FILENAME,szCurFile);
-  FileVars_Init(NULL,0,&fvCurFile);
-  EditSetNewText(hwndEdit,"",0);
-  Style_SetLexer(hwndEdit,NULL);
-  UpdateLineNumberWidth();
-  bModified = FALSE;
-  bReadOnly = FALSE;
-  iEOLMode = iLineEndings[iDefaultEOLMode];
-  SendMessage(hwndEdit,SCI_SETEOLMODE,iLineEndings[iDefaultEOLMode],0);
-  iEncoding = iDefaultEncoding;
-  iOriginalEncoding = iDefaultEncoding;
-  iEncDetectConfidence = 100;
-  SendMessage(hwndEdit,SCI_SETCODEPAGE,(iDefaultEncoding == CPI_DEFAULT) ? iDefaultCodePage : SC_CP_UTF8,0);
-  EditSetNewText(hwndEdit,"",0);
-  SetWindowTitle(hwndMain,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,iPathNameFormat,
-    bModified || iEncoding != iOriginalEncoding,
-    IDS_READONLY,bReadOnly,szTitleExcerpt);
-  InstallFileWatching(NULL);
-  EditClearFindMarks(hwndEdit);
-  UpdateStatusCounts(TRUE);
-  UpdateStatusbar();
+  DOCSTATE *doc = DocFind(id);
+  if (!doc || !ConfirmClose(doc) || !RunCmd_ConfirmClose(id)) return FALSE;
+  if (doc == activeDoc) {
+    DOCSTATE *next = doc->next ? doc->next : firstDoc;
+    if (next == doc && !LoadDocument(TRUE,TRUE,FALSE,FALSE,L"")) return FALSE;
+    if (next != doc && !DocActivate(next->id)) return FALSE;
+  }
+  RunCmd_ReleaseOwner(id);
+  DocRemove(doc);
+  InstallFileWatching(szCurFile);
+  return TRUE;
 }
 
 //=============================================================================
@@ -7505,6 +7678,26 @@ static void FileResetToUntitled(void)
 //
 BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lpszFile)
 {
+  if (flagPasteBoard && untitledCount && !bReload) {
+    WCHAR path[MAX_PATH] = L"";
+    if (!bNew && !*lpszFile && !OpenFileDlg(hwndMain,path,COUNTOF(path),NULL)) return FALSE;
+    WCHAR exe[MAX_PATH], args[MAX_PATH+16];
+    GetModuleFileName(NULL,exe,MAX_PATH);
+    lstrcpy(args,L"/n");
+    if (!bNew) wsprintf(args,L"/n \"%s\"",*lpszFile ? lpszFile : path);
+    ShellExecute(hwndMain,L"open",exe,args,NULL,SW_SHOWNORMAL);
+    return FALSE;
+  }
+  BOOL nested = docBusy;
+  docBusy = TRUE;
+  BOOL ok = LoadDocument(bDontSave,bNew,bReload,bNoEncDetect,lpszFile);
+  iSrcEncoding = iWeakSrcEncoding = -1;
+  docBusy = nested;
+  return ok;
+}
+
+static BOOL LoadDocument(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lpszFile)
+{
   WCHAR tch[MAX_PATH] = L"";
   WCHAR szFileName[MAX_PATH] = L"";
   BOOL fSuccess;
@@ -7513,17 +7706,14 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
   BOOL bDocTouched = FALSE;
   BOOL bPlainText = FALSE;
 
-  if (!bDontSave)
-  {
-    if (!FileSave(FALSE,TRUE,FALSE,FALSE))
-      return FALSE;
-  }
+  if (bReload && !bDontSave && DocDirty(activeDoc) && MsgBox(MBOKCANCEL,IDS_ASK_REVERT) != IDOK)
+    return FALSE;
 
   if (bNew) {
+    if (untitledCount && !DocCandidate()) return FALSE;
+    boundDoc->number = ++untitledCount;
     bPlainTextMode = FALSE;
     lstrcpy(szCurFile,L"");
-    RunCmd_SetCurrentFile(L"");
-    SetDlgItemText(hwndMain,IDC_FILENAME,szCurFile);
     SetDlgItemInt(hwndMain,IDC_REUSELOCK,GetTickCount(),FALSE);
     if (!fKeepTitleExcerpt)
       lstrcpy(szTitleExcerpt,L"");
@@ -7540,8 +7730,10 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
     iEncDetectConfidence = 100;
     SendMessage(hwndEdit,SCI_SETCODEPAGE,(iDefaultEncoding == CPI_DEFAULT) ? iDefaultCodePage : SC_CP_UTF8,0);
     EditSetNewText(hwndEdit,"",0);
+    if (boundDoc != activeDoc && !DocCommit(FALSE)) return FALSE;
+    DocRefresh();
     SetWindowTitle(hwndMain,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-      iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+      iPathNameFormat,DocDirty(boundDoc),
       IDS_READONLY,bReadOnly,szTitleExcerpt);
 
     // Terminate file watching
@@ -7584,6 +7776,17 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
   if (PathIsLnkFile(szFileName))
     PathGetLnkPath(szFileName,szFileName,COUNTOF(szFileName));
 
+  BY_HANDLE_FILE_INFORMATION info;
+  if (!DiskRead(szFileName,&info)) {
+    MsgBox(MBWARN,IDS_ERR_LOADFILE,szFileName);
+    return FALSE;
+  }
+  DOCSTATE *existing = DocByPath(szFileName,&info);
+  if (!bReload && existing) return DocActivate(existing->id);
+  BOOL replaceBlank = activeDoc->id == 1 && !activeDoc->path[0] && !firstDoc->next &&
+    !activeDoc->revision && !DocDirty(activeDoc);
+  if (!DocCandidate()) return FALSE;
+
   // Ask to create a new file...
   if (!bReload && !PathFileExists(szFileName))
   {
@@ -7593,6 +7796,8 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
                       NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
       dwLastIOError = GetLastError();
       if (fSuccess = (hFile != INVALID_HANDLE_VALUE)) {
+        fSuccess = GetFileInformationByHandle(hFile,&boundDoc->baseline);
+        boundDoc->observed = boundDoc->baseline;
         CloseHandle(hFile);
         FileVars_Init(NULL,0,&fvCurFile);
         EditSetNewText(hwndEdit,"",0);
@@ -7612,8 +7817,10 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
         EditSetNewText(hwndEdit,"",0);
       }
     }
-    else
+    else {
+      DocRollback();
       return FALSE;
+    }
   }
 
   else
@@ -7622,8 +7829,8 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
   if (fSuccess) {
     bPlainTextMode = bPlainText;
     lstrcpy(szCurFile,szFileName);
-    SetDlgItemText(hwndMain,IDC_FILENAME,szCurFile);
-    SetDlgItemInt(hwndMain,IDC_REUSELOCK,GetTickCount(),FALSE);
+    boundDoc->view.preview = !bPlainText && PathMatchSpec(szFileName,L"*.md;*.markdown;*.mdown;*.mkd");
+    boundDoc->view.outline = boundDoc->view.preview && outlinePreference;
     if (!fKeepTitleExcerpt)
       lstrcpy(szTitleExcerpt,L"");
     if (bPlainTextMode)
@@ -7635,24 +7842,23 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
     bModified = FALSE;
     //bReadOnly = FALSE;
     SendMessage(hwndEdit,SCI_SETEOLMODE,iEOLMode,0);
+    if (!DocCommit(bReload)) return FALSE;
+    if (replaceBlank && !bReload) {
+      DocRemove(firstDoc);
+      TabBarRefresh();
+    }
+    SetDlgItemInt(hwndMain,IDC_REUSELOCK,GetTickCount(),FALSE);
     MRU_AddFile(pFileMRU,szFileName,flagRelativeFileMRU,flagPortableMyDocs);
     if (flagUseSystemMRU == 2)
       SHAddToRecentDocs(SHARD_PATHW,szFileName);
     SetWindowTitle(hwndMain,uidsAppTitle,fIsElevated,IDS_UNTITLED,szFileName,
-      iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+      iPathNameFormat,DocDirty(boundDoc),
       IDS_READONLY,bReadOnly,szTitleExcerpt);
 
     // Install watching of the current file
     if (!bReload && bResetFileWatching)
       iFileWatchingMode = 0;
     InstallFileWatching(szCurFile);
-
-    // notepad2md: 打开 Markdown 文件时自动开启预览
-    if (PathMatchSpec(szCurFile,L"*.md") ||
-        PathMatchSpec(szCurFile,L"*.markdown") ||
-        PathMatchSpec(szCurFile,L"*.mdown") ||
-        PathMatchSpec(szCurFile,L"*.mkd"))
-      PreviewToggle(TRUE);
 
     // the .LOG feature ...
     if (SendMessage(hwndEdit,SCI_GETLENGTH,0,0) >= 4) {
@@ -7662,12 +7868,13 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
         EditJumpTo(hwndEdit,-1,0);
         SendMessage(hwndEdit,SCI_BEGINUNDOACTION,0,0);
         SendMessage(hwndEdit,SCI_NEWLINE,0,0);
-        SendMessage(hwndMain,WM_COMMAND,MAKELONG(IDM_EDIT_INSERT_SHORTDATE,1),0);
+        MsgCommand(hwndMain,MAKELONG(IDM_EDIT_INSERT_SHORTDATE,1),0);
         EditJumpTo(hwndEdit,-1,0);
         SendMessage(hwndEdit,SCI_NEWLINE,0,0);
         SendMessage(hwndEdit,SCI_ENDUNDOACTION,0,0);
         EditJumpTo(hwndEdit,-1,0);
         EditEnsureSelectionVisible(hwndEdit);
+        DocRefresh();
       }
     }
 
@@ -7677,15 +7884,11 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
   }
 
   else {
-    if (bDocTouched)
-      FileResetToUntitled();
+    DocRollback();
     if (!bFileTooBig)
       MsgBox(MBWARN,IDS_ERR_LOADFILE,szFileName);
+    return FALSE;
   }
-
-  /* notepad2md：文件内容已就位，同步大纲面板 */
-  if (bShowOutline && IsWindow(hwndOutline))
-    OutlineUpdate();
 
   EditClearFindMarks(hwndEdit);
   UpdateStatusCounts(TRUE);
@@ -7702,25 +7905,22 @@ BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lp
 //
 BOOL FileSave(BOOL bSaveAlways,BOOL bAsk,BOOL bSaveAs,BOOL bSaveCopy)
 {
+  if (docFailed) return FALSE;
+  BOOL nested = docBusy;
+  docBusy = TRUE;
+  BOOL ok = SaveDocument(bSaveAlways,bAsk,bSaveAs,bSaveCopy);
+  docBusy = nested;
+  return ok;
+}
+
+static BOOL SaveDocument(BOOL bSaveAlways,BOOL bAsk,BOOL bSaveAs,BOOL bSaveCopy)
+{
   WCHAR tchFile[MAX_PATH];
   BOOL fSuccess = FALSE;
   BOOL bCancelDataLoss = FALSE;
+  lstrcpy(tchFile,szCurFile);
 
-  BOOL bIsEmptyNewFile = FALSE;
-  if (lstrlen(szCurFile) == 0) {
-    int cchText = (int)SendMessage(hwndEdit,SCI_GETLENGTH,0,0);
-    if (cchText == 0)
-      bIsEmptyNewFile = TRUE;
-    else if (cchText < 1023) {
-      char tchText[2048];
-      SendMessage(hwndEdit,SCI_GETTEXT,(WPARAM)2047,(LPARAM)tchText);
-      StrTrimA(tchText," \t\n\r");
-      if (lstrlenA(tchText) == 0)
-        bIsEmptyNewFile = TRUE;
-    }
-  }
-
-  if (!bSaveAlways && (!bModified && iEncoding == iOriginalEncoding || bIsEmptyNewFile) && !bSaveAs)
+  if (!bSaveAlways && !DocDirty(activeDoc) && !bSaveAs)
     return TRUE;
 
   if (bAsk)
@@ -7748,7 +7948,7 @@ BOOL FileSave(BOOL bSaveAlways,BOOL bAsk,BOOL bSaveAs,BOOL bSaveCopy)
       bReadOnly = (dwFileAttributes & FILE_ATTRIBUTE_READONLY);
     if (bReadOnly) {
       SetWindowTitle(hwndMain,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-        iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+        iPathNameFormat,DocDirty(boundDoc),
         IDS_READONLY,bReadOnly,szTitleExcerpt);
       if (MsgBox(MBYESNOWARN,IDS_READONLY_SAVE,szCurFile) == IDYES)
         bSaveAs = TRUE;
@@ -7757,6 +7957,8 @@ BOOL FileSave(BOOL bSaveAlways,BOOL bAsk,BOOL bSaveAs,BOOL bSaveCopy)
     }
   }
 
+chooseTarget:
+  bCancelDataLoss = FALSE;
   // Save As...
   if (bSaveAs || bSaveCopy || lstrlen(szCurFile) == 0)
   {
@@ -7771,6 +7973,10 @@ BOOL FileSave(BOOL bSaveAlways,BOOL bAsk,BOOL bSaveAs,BOOL bSaveCopy)
 
     if (SaveFileDlg(hwndMain,tchFile,COUNTOF(tchFile),tchInitialDir))
     {
+      if (!bSaveCopy && !lstrcmpi(tchFile,szCurFile)) {
+        bSaveAs = FALSE;
+        goto chooseTarget;
+      }
       if (fSuccess = FileIO(FALSE,tchFile,FALSE,&iEncoding,&iEOLMode,NULL,NULL,&bCancelDataLoss,bSaveCopy,NULL,NULL))
       {
         if (!bSaveCopy)
@@ -7781,7 +7987,7 @@ BOOL FileSave(BOOL bSaveAlways,BOOL bAsk,BOOL bSaveAs,BOOL bSaveCopy)
           SetDlgItemInt(hwndMain,IDC_REUSELOCK,GetTickCount(),FALSE);
           if (!fKeepTitleExcerpt)
             lstrcpy(szTitleExcerpt,L"");
-          Style_SetLexerFromFile(hwndEdit,szCurFile);
+          if (!bPlainTextMode) Style_SetLexerFromFile(hwndEdit,szCurFile);
           UpdateStatusbar();
           UpdateLineNumberWidth();
         }
@@ -7798,7 +8004,11 @@ BOOL FileSave(BOOL bSaveAlways,BOOL bAsk,BOOL bSaveAs,BOOL bSaveCopy)
   else
     fSuccess = FileIO(FALSE,szCurFile,FALSE,&iEncoding,&iEOLMode,NULL,NULL,&bCancelDataLoss,FALSE,NULL,NULL);
 
-  if (bCancelDataLoss == 2) {   // user chose "save as UTF-8" in the data-loss prompt
+  if (bCancelDataLoss == 3) {
+    bSaveAs = TRUE;
+    goto chooseTarget;
+  }
+  if (fSuccess && bCancelDataLoss == 2) {
     bCancelDataLoss = FALSE;
     if (!bSaveCopy) {
       iEncoding = CPI_UTF8;
@@ -7818,7 +8028,7 @@ BOOL FileSave(BOOL bSaveAlways,BOOL bAsk,BOOL bSaveAs,BOOL bSaveCopy)
       if (flagUseSystemMRU == 2)
         SHAddToRecentDocs(SHARD_PATHW,szCurFile);
       SetWindowTitle(hwndMain,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-        iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+        iPathNameFormat,DocDirty(boundDoc),
         IDS_READONLY,bReadOnly,szTitleExcerpt);
 
       // Install watching of the current file
@@ -7830,16 +8040,14 @@ BOOL FileSave(BOOL bSaveAlways,BOOL bAsk,BOOL bSaveAs,BOOL bSaveCopy)
 
   else if (!bCancelDataLoss)
   {
-    if (lstrlen(szCurFile) != 0)
-      lstrcpy(tchFile,szCurFile);
-
     SetWindowTitle(hwndMain,uidsAppTitle,fIsElevated,IDS_UNTITLED,szCurFile,
-      iPathNameFormat,bModified || iEncoding != iOriginalEncoding,
+      iPathNameFormat,DocDirty(boundDoc),
       IDS_READONLY,bReadOnly,szTitleExcerpt);
 
     MsgBox(MBWARN,IDS_ERR_SAVEFILE,tchFile);
   }
 
+  TabBarRefresh();
   return(fSuccess);
 }
 
@@ -7852,7 +8060,7 @@ BOOL FileSave(BOOL bSaveAlways,BOOL bAsk,BOOL bSaveAs,BOOL bSaveCopy)
 BOOL OpenFileDlg(HWND hwnd,LPWSTR lpstrFile,int cchFile,LPCWSTR lpstrInitialDir)
 {
   OPENFILENAME ofn;
-  WCHAR szFile[MAX_PATH];
+  WCHAR szFile[32768] = L"";
   WCHAR szFilter[NUMLEXERS*1024];
   WCHAR tchInitialDir[MAX_PATH] = L"";
 
@@ -7888,9 +8096,21 @@ BOOL OpenFileDlg(HWND hwnd,LPWSTR lpstrFile,int cchFile,LPCWSTR lpstrInitialDir)
   ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | /* OFN_NOCHANGEDIR |*/
             OFN_DONTADDTORECENT | OFN_PATHMUSTEXIST |
               OFN_SHAREAWARE /*| OFN_NODEREFERENCELINKS*/;
+  ofn.Flags |= OFN_EXPLORER | OFN_ALLOWMULTISELECT | OFN_NOCHANGEDIR;
   ofn.lpstrDefExt = (lstrlen(tchDefaultExtension)) ? tchDefaultExtension : NULL;
 
   if (GetOpenFileName(&ofn)) {
+    if (ofn.nFileOffset > lstrlen(szFile)) {
+      LPCWSTR name = szFile + ofn.nFileOffset;
+      while (*name) {
+        if (!PathCombine(lpstrFile,szFile,name)) return FALSE;
+        name += lstrlen(name)+1;
+        if (!*name) return TRUE;
+        FileLoad(FALSE,FALSE,FALSE,FALSE,lpstrFile);
+        if (docFailed) return FALSE;
+      }
+    }
+    if (lstrlen(szFile) >= cchFile) return FALSE;
     lstrcpyn(lpstrFile,szFile,cchFile);
     return TRUE;
   }
@@ -7941,8 +8161,7 @@ BOOL SaveFileDlg(HWND hwnd,LPWSTR lpstrFile,int cchFile,LPCWSTR lpstrInitialDir)
   ofn.lpstrFile = szNewFile;
   ofn.lpstrInitialDir = tchInitialDir;
   ofn.nMaxFile = MAX_PATH;
-  ofn.Flags = OFN_HIDEREADONLY /*| OFN_NOCHANGEDIR*/ |
-            /*OFN_NODEREFERENCELINKS |*/ OFN_OVERWRITEPROMPT |
+  ofn.Flags = OFN_HIDEREADONLY | OFN_NOCHANGEDIR |
             OFN_DONTADDTORECENT | OFN_PATHMUSTEXIST;
   ofn.lpstrDefExt = (lstrlen(tchDefaultExtension)) ? tchDefaultExtension : NULL;
 
@@ -7985,37 +8204,68 @@ BOOL CALLBACK EnumWndProc(HWND hwnd,LPARAM lParam)
   return(bContinue);
 }
 
-BOOL CALLBACK EnumWndProc2(HWND hwnd,LPARAM lParam)
+typedef struct {
+  LPCWSTR path;
+  HWND match;
+  BOOL unknown;
+} DOCQUERY;
+
+static BOOL CALLBACK QueryWindow(HWND hwnd,LPARAM data)
 {
-  BOOL bContinue = TRUE;
-  WCHAR szClassName[64];
+  DOCQUERY *query = (DOCQUERY*)data;
+  WCHAR name[64];
+  if (hwnd == hwndMain || !GetClassName(hwnd,name,COUNTOF(name)) || lstrcmpi(name,wchWndClass)) return TRUE;
+  COPYDATASTRUCT request = { DATA_QUERY_DOCUMENT,(lstrlen(query->path)+1)*sizeof(WCHAR),(void*)query->path };
+  DWORD_PTR reply;
+  if (!SendMessageTimeout(hwnd,WM_COPYDATA,0,(LPARAM)&request,SMTO_ABORTIFHUNG,800,&reply) || reply == DOCUMENT_BUSY) {
+    query->unknown = TRUE;
+    return TRUE;
+  }
+  if (reply != DOCUMENT_FOUND) return TRUE;
+  query->match = hwnd;
+  return FALSE;
+}
 
-  if (GetClassName(hwnd,szClassName,COUNTOF(szClassName)))
+BOOL OtherWindowOwns(LPCWSTR path)
+{
+  DOCQUERY query = {path};
+  EnumWindows(QueryWindow,(LPARAM)&query);
+  return query.match || query.unknown;
+}
 
-    if (lstrcmpi(szClassName,wchWndClass) == 0) {
-
-      DWORD dwReuseLock = GetDlgItemInt(hwnd,IDC_REUSELOCK,NULL,FALSE);
-      if (GetTickCount() - dwReuseLock >= REUSEWINDOWLOCKTIMEOUT) {
-
-        WCHAR tchFileName[MAX_PATH] = L"";
-
-        if (IsWindowEnabled(hwnd))
-          bContinue = FALSE;
-
-        GetDlgItemText(hwnd,IDC_FILENAME,tchFileName,COUNTOF(tchFileName));
-        if (lstrcmpi(tchFileName,lpFileArg) == 0)
-          *(HWND*)lParam = hwnd;
-        else
-          bContinue = TRUE;
-      }
-    }
-  return(bContinue);
+static BOOL SendOpenRequest(HWND hwnd,ULONG_PTR operation)
+{
+  int pathLength = lstrlen(lpFileArg)+1;
+  int schemeLength = lpSchemeArg ? lstrlen(lpSchemeArg)+1 : 0;
+  int titleLength = lstrlen(szTitleExcerpt);
+  DWORD size = sizeof(NP2PARAMS)+(pathLength+schemeLength+titleLength)*sizeof(WCHAR);
+  LPNP2PARAMS params = GlobalAlloc(GPTR,size);
+  if (!params) return FALSE;
+  params->flagFileSpecified = TRUE;
+  params->flagChangeNotify = flagChangeNotify;
+  params->flagQuietCreate = flagQuietCreate;
+  params->flagLexerSpecified = flagLexerSpecified;
+  params->iInitialLexer = lpSchemeArg ? -1 : iInitialLexer;
+  params->flagJumpTo = flagJumpTo;
+  params->iInitialLine = iInitialLine;
+  params->iInitialColumn = iInitialColumn;
+  params->iSrcEncoding = lpEncodingArg ? Encoding_MatchW(lpEncodingArg) : -1;
+  params->flagSetEncoding = flagSetEncoding;
+  params->flagSetEOLMode = flagSetEOLMode;
+  params->flagTitleExcerpt = titleLength != 0;
+  lstrcpy(&params->wchData,lpFileArg);
+  if (lpSchemeArg) lstrcpy(&params->wchData+pathLength,lpSchemeArg);
+  if (titleLength) lstrcpy(&params->wchData+pathLength+schemeLength,szTitleExcerpt);
+  COPYDATASTRUCT request = {operation,size,params};
+  DWORD_PTR opened = 0;
+  BOOL received = SendMessageTimeout(hwnd,WM_COPYDATA,0,(LPARAM)&request,SMTO_ABORTIFHUNG,5000,&opened);
+  GlobalFree(params);
+  return received && opened == TRUE;
 }
 
 BOOL ActivatePrevInst()
 {
   HWND hwnd = NULL;
-  COPYDATASTRUCT cds;
 
   if ((flagNoReuseWindow && !flagSingleFileInstance) || flagStartAsTrayIcon || flagNewFromClipboard || flagPasteBoard)
     return(FALSE);
@@ -8049,16 +8299,16 @@ BOOL ActivatePrevInst()
 
     GetLongPathNameEx(lpFileArg,MAX_PATH);
 
-    EnumWindows(EnumWndProc2,(LPARAM)&hwnd);
+    DOCQUERY query = {lpFileArg};
+    EnumWindows(QueryWindow,(LPARAM)&query);
+    hwnd = query.match;
+    if (!hwnd && query.unknown) return FALSE;
 
     if (hwnd != NULL)
     {
       // Enabled
       if (IsWindowEnabled(hwnd))
       {
-        LPNP2PARAMS params;
-        DWORD cb = sizeof(NP2PARAMS);
-
         // Make sure the previous window won't pop up a change notification message
         //SendMessage(hwnd,WM_CHANGENOTIFYCLEAR,0,0);
 
@@ -8072,37 +8322,7 @@ BOOL ActivatePrevInst()
 
         SetForegroundWindow(hwnd);
 
-        if (lpSchemeArg)
-          cb += (lstrlen(lpSchemeArg) + 1) * sizeof(WCHAR);
-
-        params = GlobalAlloc(GPTR,cb);
-        params->flagFileSpecified = FALSE;
-        params->flagChangeNotify = 0;
-        params->flagQuietCreate = FALSE;
-        params->flagLexerSpecified = flagLexerSpecified;
-        if (flagLexerSpecified && lpSchemeArg) {
-          lstrcpy(StrEnd(&params->wchData)+1,lpSchemeArg);
-          params->iInitialLexer = -1;
-        }
-        else
-          params->iInitialLexer = iInitialLexer;
-        params->flagJumpTo = flagJumpTo;
-        params->iInitialLine = iInitialLine;
-        params->iInitialColumn = iInitialColumn;
-
-        params->iSrcEncoding = (lpEncodingArg) ? Encoding_MatchW(lpEncodingArg) : -1;
-        params->flagSetEncoding = flagSetEncoding;
-        params->flagSetEOLMode = flagSetEOLMode;
-        params->flagTitleExcerpt = 0;
-
-        cds.dwData = DATA_NOTEPAD2_PARAMS;
-        cds.cbData = (DWORD)GlobalSize(params);
-        cds.lpData = params;
-
-        SendMessage(hwnd,WM_COPYDATA,(WPARAM)NULL,(LPARAM)&cds);
-        GlobalFree(params);
-
-        return(TRUE);
+        return SendOpenRequest(hwnd,DATA_ACTIVATE_DOCUMENT);
       }
 
       else // IsWindowEnabled()
@@ -8146,9 +8366,6 @@ BOOL ActivatePrevInst()
         // Search working directory from second instance, first!
         // lpFileArg is at least MAX_PATH+2 bytes
         WCHAR tchTmp[MAX_PATH];
-        LPNP2PARAMS params;
-        DWORD cb = sizeof(NP2PARAMS);
-        int cchTitleExcerpt;
 
         ExpandEnvironmentStringsEx(lpFileArg,(DWORD)GlobalSize(lpFileArg)/sizeof(WCHAR));
 
@@ -8166,48 +8383,7 @@ BOOL ActivatePrevInst()
         else if (SearchPath(NULL,lpFileArg,NULL,COUNTOF(tchTmp),tchTmp,NULL))
           lstrcpy(lpFileArg,tchTmp);
 
-        cb += (lstrlen(lpFileArg) + 1) * sizeof(WCHAR);
-
-        if (lpSchemeArg)
-          cb += (lstrlen(lpSchemeArg) + 1) * sizeof(WCHAR);
-
-        cchTitleExcerpt = lstrlen(szTitleExcerpt);
-        if (cchTitleExcerpt)
-          cb += (cchTitleExcerpt + 1) * sizeof(WCHAR);
-
-        params = GlobalAlloc(GPTR,cb);
-        params->flagFileSpecified = TRUE;
-        lstrcpy(&params->wchData,lpFileArg);
-        params->flagChangeNotify = flagChangeNotify;
-        params->flagQuietCreate = flagQuietCreate;
-        params->flagLexerSpecified = flagLexerSpecified;
-        if (flagLexerSpecified && lpSchemeArg) {
-          lstrcpy(StrEnd(&params->wchData)+1,lpSchemeArg);
-          params->iInitialLexer = -1;
-        }
-        else
-          params->iInitialLexer = iInitialLexer;
-        params->flagJumpTo = flagJumpTo;
-        params->iInitialLine = iInitialLine;
-        params->iInitialColumn = iInitialColumn;
-
-        params->iSrcEncoding = (lpEncodingArg) ? Encoding_MatchW(lpEncodingArg) : -1;
-        params->flagSetEncoding = flagSetEncoding;
-        params->flagSetEOLMode = flagSetEOLMode;
-
-        if (cchTitleExcerpt) {
-          lstrcpy(StrEnd(&params->wchData)+1,szTitleExcerpt);
-          params->flagTitleExcerpt = 1;
-        }
-        else
-          params->flagTitleExcerpt = 0;
-
-        cds.dwData = DATA_NOTEPAD2_PARAMS;
-        cds.cbData = (DWORD)GlobalSize(params);
-        cds.lpData = params;
-
-        SendMessage(hwnd,WM_COPYDATA,(WPARAM)NULL,(LPARAM)&cds);
-        GlobalFree(params);
+        if (!SendOpenRequest(hwnd,DATA_NOTEPAD2_PARAMS)) return FALSE;
         GlobalFree(lpFileArg);
       }
       return(TRUE);
@@ -8445,7 +8621,7 @@ void SetNotifyIconTitle(HWND hwnd)
   else
     GetString(IDS_UNTITLED,tchTitle,COUNTOF(tchTitle)-4);
 
-  if (bModified || iEncoding != iOriginalEncoding)
+  if (DocDirty(activeDoc))
     lstrcpy(nid.szTip,L"* ");
   else
     lstrcpy(nid.szTip,L"");
@@ -8461,64 +8637,64 @@ void SetNotifyIconTitle(HWND hwnd)
 //  InstallFileWatching()
 //
 //
+static void CheckDocument(DOCSTATE *doc)
+{
+  BY_HANDLE_FILE_INFORMATION now;
+  if (!DiskRead(doc->path,&now) || DiskEqual(&doc->observed,&now)) return;
+  doc->observed = now;
+  doc->pending = !DiskEqual(&doc->baseline,&now) || doc->deleted;
+  if (!now.dwFileAttributes) doc->deleted = TRUE;
+  doc->changeTick = GetTickCount();
+}
+
+static void DropUnusedWatches(void)
+{
+  WATCHDIR **slot = &watchDirs;
+  while (*slot) {
+    WATCHDIR *dir = *slot;
+    if (dir->used) {
+      slot = &dir->next;
+      continue;
+    }
+    *slot = dir->next;
+    if (dir->handle != INVALID_HANDLE_VALUE) FindCloseChangeNotification(dir->handle);
+    LocalFree(dir);
+  }
+  if (!watchDirs) KillTimer(hwndMain,ID_WATCHTIMER);
+}
+
+static void StopWatching(void)
+{
+  for (WATCHDIR *dir = watchDirs; dir; dir = dir->next) dir->used = FALSE;
+  DropUnusedWatches();
+}
+
 void InstallFileWatching(LPCWSTR lpszFile)
 {
-
-  WCHAR tchDirectory[MAX_PATH];
-  HANDLE hFind;
-
-  // Terminate
-  if (!iFileWatchingMode || !lpszFile || lstrlen(lpszFile) == 0)
-  {
-    if (bRunningWatch)
-    {
-      if (hChangeHandle) {
-        FindCloseChangeNotification(hChangeHandle);
-        hChangeHandle = NULL;
-      }
-      KillTimer(NULL,ID_WATCHTIMER);
-      bRunningWatch = FALSE;
-      dwChangeNotifyTime = 0;
+  for (WATCHDIR *dir = watchDirs; dir; dir = dir->next) dir->used = FALSE;
+  for (DOCSTATE *doc = firstDoc; doc; doc = doc->next) {
+    doc->directory = NULL;
+    if (!doc->watch || !*doc->path) continue;
+    WCHAR path[MAX_PATH];
+    lstrcpy(path,doc->path);
+    PathRemoveFileSpec(path);
+    WATCHDIR *dir = watchDirs;
+    while (dir && lstrcmpi(dir->path,path)) dir = dir->next;
+    if (!dir) {
+      dir = LocalAlloc(LPTR,sizeof(*dir));
+      if (!dir) continue;
+      lstrcpy(dir->path,path);
+      dir->handle = FindFirstChangeNotification(path,FALSE,FILE_NOTIFY_CHANGE_FILE_NAME |
+        FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE);
+      dir->next = watchDirs;
+      watchDirs = dir;
     }
-    return;
+    dir->used = TRUE;
+    doc->directory = dir;
+    CheckDocument(doc);
   }
-
-  // Install
-  else
-  {
-    // Terminate previous watching
-    if (bRunningWatch) {
-      if (hChangeHandle) {
-        FindCloseChangeNotification(hChangeHandle);
-        hChangeHandle = NULL;
-      }
-      dwChangeNotifyTime = 0;
-    }
-
-    // No previous watching installed, so launch the timer first
-    else
-      SetTimer(NULL,ID_WATCHTIMER,dwFileCheckInverval,WatchTimerProc);
-
-    lstrcpy(tchDirectory,lpszFile);
-    PathRemoveFileSpec(tchDirectory);
-
-    // Save data of current file
-    hFind = FindFirstFile(szCurFile,&fdCurFile);
-    if (hFind != INVALID_HANDLE_VALUE)
-      FindClose(hFind);
-    else
-      ZeroMemory(&fdCurFile,sizeof(WIN32_FIND_DATA));
-
-    hChangeHandle = FindFirstChangeNotification(tchDirectory,FALSE,
-      FILE_NOTIFY_CHANGE_FILE_NAME  | \
-      FILE_NOTIFY_CHANGE_DIR_NAME   | \
-      FILE_NOTIFY_CHANGE_ATTRIBUTES | \
-      FILE_NOTIFY_CHANGE_SIZE | \
-      FILE_NOTIFY_CHANGE_LAST_WRITE);
-
-    bRunningWatch = TRUE;
-    dwChangeNotifyTime = 0;
-  }
+  DropUnusedWatches();
+  if (watchDirs) SetTimer(hwndMain,ID_WATCHTIMER,dwFileCheckInverval,WatchTimerProc);
 }
 
 
@@ -8529,58 +8705,17 @@ void InstallFileWatching(LPCWSTR lpszFile)
 //
 void CALLBACK WatchTimerProc(HWND hwnd,UINT uMsg,UINT_PTR idEvent,DWORD dwTime)
 {
-  if (bRunningWatch)
-  {
-    if (dwChangeNotifyTime > 0 && GetTickCount() - dwChangeNotifyTime > dwAutoReloadTimeout)
-    {
-      if (hChangeHandle) {
-        FindCloseChangeNotification(hChangeHandle);
-        hChangeHandle = NULL;
-      }
-      KillTimer(NULL,ID_WATCHTIMER);
-      bRunningWatch = FALSE;
-      dwChangeNotifyTime = 0;
-      SendMessage(hwndMain,WM_CHANGENOTIFY,0,0);
+  for (WATCHDIR *dir = watchDirs; dir; dir = dir->next) {
+    if (dir->handle != INVALID_HANDLE_VALUE) {
+      if (WaitForSingleObject(dir->handle,0) != WAIT_OBJECT_0) continue;
+      FindNextChangeNotification(dir->handle);
     }
-
-    // Check Change Notification Handle
-    else if (WAIT_OBJECT_0 == WaitForSingleObject(hChangeHandle,0))
-    {
-      // Check if the changes affect the current file
-      WIN32_FIND_DATA fdUpdated;
-      HANDLE hFind = FindFirstFile(szCurFile,&fdUpdated);
-      if (INVALID_HANDLE_VALUE != hFind)
-        FindClose(hFind);
-      else
-        // The current file has been removed
-        ZeroMemory(&fdUpdated,sizeof(WIN32_FIND_DATA));
-
-      // Check if the file has been changed
-      if (CompareFileTime(&fdCurFile.ftLastWriteTime,&fdUpdated.ftLastWriteTime) != 0 ||
-            fdCurFile.nFileSizeLow != fdUpdated.nFileSizeLow ||
-            fdCurFile.nFileSizeHigh != fdUpdated.nFileSizeHigh)
-      {
-        // Shutdown current watching and give control to main window
-        if (hChangeHandle) {
-          FindCloseChangeNotification(hChangeHandle);
-          hChangeHandle = NULL;
-        }
-        if (iFileWatchingMode == 2) {
-          bRunningWatch = TRUE; /* ! */
-          dwChangeNotifyTime = GetTickCount();
-        }
-        else {
-          KillTimer(NULL,ID_WATCHTIMER);
-          bRunningWatch = FALSE;
-          dwChangeNotifyTime = 0;
-          SendMessage(hwndMain,WM_CHANGENOTIFY,0,0);
-        }
-      }
-
-      else
-        FindNextChangeNotification(hChangeHandle);
-    }
+    for (DOCSTATE *doc = firstDoc; doc; doc = doc->next)
+      if (doc->directory == dir) CheckDocument(doc);
   }
+  if (docBusy || docFailed || !activeDoc->watch || !activeDoc->pending) return;
+  if (activeDoc->watch == 2 && GetTickCount()-activeDoc->changeTick < dwAutoReloadTimeout) return;
+  SendMessage(hwndMain,WM_CHANGENOTIFY,activeDoc->id,0);
 }
 
 
@@ -8591,6 +8726,7 @@ void CALLBACK WatchTimerProc(HWND hwnd,UINT uMsg,UINT_PTR idEvent,DWORD dwTime)
 //
 void CALLBACK PasteBoardTimer(HWND hwnd,UINT uMsg,UINT_PTR idEvent,DWORD dwTime)
 {
+  if (!flagPasteBoard || docBusy || docFailed || activeDoc != firstDoc) return;
   if (dwLastCopyTime > 0 && GetTickCount() - dwLastCopyTime > 200) {
 
     if (SendMessage(hwndEdit,SCI_CANPASTE,0,0)) {

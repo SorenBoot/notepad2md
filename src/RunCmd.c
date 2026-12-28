@@ -35,6 +35,8 @@
 #include "Notepad2.h"
 #include "Helpers.h"
 #include "resource.h"
+#include "DocTabs.h"
+#include "Dialogs.h"
 
 /* Notepad2.c 里的跨模块全局（该文件未导出声明，这里直接 extern）*/
 extern HWND  hwndMain;
@@ -56,6 +58,11 @@ extern BOOL  bSaveBeforeRunningTools;
 static HWND   g_hwndMain    = NULL;
 static HWND   g_hwndStatus  = NULL;
 static WCHAR  g_wszFile[MAX_PATH] = L"";
+static WCHAR currentFile[MAX_PATH], runDirectory[MAX_PATH], runCommand[MAX_PATH*4];
+static UINT_PTR runId, ownerDocId, pageGeneration, pageSerial;
+static WCHAR runPage[64];
+static HANDLE readers[2], waiter;
+static volatile LONG stopping, postedLines;
 
 static BOOL   g_bRunning       = FALSE;
 static BOOL   g_bCancel        = FALSE;
@@ -520,67 +527,13 @@ static BSTR BstrFromUtf8(const char *s, int cb)
   return b;
 }
 
-/* 取 #runlog；万一取不到（文档还没就绪、或被整页重建掉了），
-   就在 #md-content 下补一个，保证输出不会静默丢失。 */
-static IHTMLElement* GetLogElement(void)
-{
-  IHTMLElement *pEl = GetElementById_(L"runlog");
-  IHTMLElement *pParent;
-  IDispatch *pDisp = NULL;
-  IHTMLDocument2 *pDoc = NULL;
-  IWebBrowser2 *pWB;
-  BSTR bstrTag = NULL, bstrId = NULL;
-  IHTMLDOMNode *pParentNode = NULL, *pChildNode = NULL;
-
-  if (pEl)
-    return pEl;
-
-  pWB = Preview_GetBrowser();
-  if (!pWB)
-    return NULL;
-  if (FAILED(pWB->lpVtbl->get_Document(pWB,&pDisp)) || !pDisp)
-    return NULL;
-  if (FAILED(pDisp->lpVtbl->QueryInterface(pDisp,&IID_IHTMLDocument2,
-                                           (void**)&pDoc)) || !pDoc) {
-    pDisp->lpVtbl->Release(pDisp);
-    return NULL;
-  }
-
-  pParent = GetElementById_(L"md-content");
-  if (pParent) {
-    bstrTag = SysAllocString(L"pre");
-    bstrId  = SysAllocString(L"runlog");
-    if (bstrTag && bstrId &&
-        SUCCEEDED(pDoc->lpVtbl->createElement(pDoc,bstrTag,&pEl)) && pEl) {
-      pEl->lpVtbl->put_id(pEl,bstrId);
-      /* 追加一个空文本节点，绕开 MSHTML「空元素查不到」的限制 */
-      if (SUCCEEDED(pParent->lpVtbl->QueryInterface(pParent,&IID_IHTMLDOMNode,
-                                                    (void**)&pParentNode)) &&
-          pParentNode &&
-          SUCCEEDED(pEl->lpVtbl->QueryInterface(pEl,&IID_IHTMLDOMNode,
-                                                (void**)&pChildNode)) &&
-          pChildNode) {
-        pParentNode->lpVtbl->appendChild(pParentNode,pChildNode,NULL);
-        pChildNode->lpVtbl->Release(pChildNode);
-      }
-      if (pParentNode) pParentNode->lpVtbl->Release(pParentNode);
-    }
-    if (bstrTag) SysFreeString(bstrTag);
-    if (bstrId)  SysFreeString(bstrId);
-    pParent->lpVtbl->Release(pParent);
-  }
-  pDoc->lpVtbl->Release(pDoc);
-  pDisp->lpVtbl->Release(pDisp);
-  return pEl;
-}
-
 static BOOL AppendHtmlToLog(const char *html, int cbHtml)
 {
   IHTMLElement *pEl;
   BSTR bstrWhere, bstrHtml;
   BOOL ok = FALSE;
 
-  pEl = GetLogElement();
+  pEl = GetElementById_(L"runlog");
   if (!pEl)
     return FALSE;
 
@@ -709,12 +662,12 @@ static const char JS_BRIDGE[] =
     "var b=document.getElementById('btnCopy');"
     "if(b){b.innerHTML='\xe5\xb7\xb2\xe5\xa4\x8d\xe5\x88\xb6';"
     "setTimeout(function(){b.innerHTML='\xe5\xa4\x8d\xe5\x88\xb6';},1200);}};"
-  "window.__mdSaveLog=function(){try{window.external.MDSaveLog();}catch(e){}};"
+  "window.__mdSaveLog=function(){try{window.external.MDSaveLog(window.runPage);}catch(e){}};"
   "window.__mdSendInput=function(){try{"
     "var i=document.getElementById('runin');if(!i)return;"
-    "window.external.MDInput(i.value);i.value='';}"
+    "window.external.MDInput(i.value,window.runPage);i.value='';}"
     "catch(e){}};"
-  "window.__mdEndInput=function(){try{window.external.MDInputEOF();}catch(e){}};"
+  "window.__mdEndInput=function(){try{window.external.MDInputEOF(window.runPage);}catch(e){}};"
   "window.__mdToggleLock=function(){window.__mdLock=!window.__mdLock;"
     "var b=document.getElementById('btnLock');if(b){"
     "b.className=window.__mdLock?'on':'';"
@@ -809,7 +762,9 @@ static char* BuildRunDoc(void)
     /* 结束输入：关掉 stdin 写端，让「读到 EOF 才收尾」的程序能正常退出 */
     "<button type=\"button\" onclick=\"window.__mdEndInput()\">"
     "\xe7\xbb\x93\xe6\x9d\x9f\xe8\xbe\x93\xe5\x85\xa5</button></div></div>");
-  BufAppendStr(&doc,&len,&cap,"<script>");
+  char marker[192];
+  wsprintfA(marker,"<span id='%S'></span><script>window.runPage='%S';",runPage,runPage);
+  BufAppendStr(&doc,&len,&cap,marker);
   BufAppendStr(&doc,&len,&cap,JS_BRIDGE);
   BufAppendStr(&doc,&len,&cap,"</script></body></html>");
   return doc;
@@ -858,14 +813,17 @@ static void AcceptLine(const char *pszRaw, int cbRaw, BOOL bErr)
     cbUtf8  = cbRaw;
   }
 
-  if (g_iLines >= RUNCMD_MAX_LINES || g_cbLog >= RUNCMD_LOG_BUDGET) {
+  if (g_bTruncated || g_iLines >= RUNCMD_MAX_LINES || g_cbLog + cbUtf8 + 256 > RUNCMD_LOG_BUDGET) {
     g_bTruncated = TRUE;
     if (!g_bTruncNotice) {
+      const char *notice = g_iLines >= RUNCMD_MAX_LINES ? "output truncated at 5000 lines" : "output truncated at 8 MiB";
       DeltaNewLine();
-      BufAppendStr(&g_pDelta,&g_cbDelta,&g_cbDeltaCap,
-        "[<span class=\"run-stop\">output truncated at 5000 lines</span>]");
-      BufAppendStr(&g_pLog,&g_cbLog,&g_cbLogCap,
-                   "\r\n[output truncated at 5000 lines]\r\n");
+      BufAppendStr(&g_pDelta,&g_cbDelta,&g_cbDeltaCap,"[<span class=\"run-stop\">");
+      BufAppendStr(&g_pDelta,&g_cbDelta,&g_cbDeltaCap,notice);
+      BufAppendStr(&g_pDelta,&g_cbDelta,&g_cbDeltaCap,"</span>]");
+      BufAppendStr(&g_pLog,&g_cbLog,&g_cbLogCap,"\r\n[");
+      BufAppendStr(&g_pLog,&g_cbLog,&g_cbLogCap,notice);
+      BufAppendStr(&g_pLog,&g_cbLog,&g_cbLogCap,"]\r\n");
       g_bTruncNotice = TRUE;
       g_bDirty = TRUE;
     }
@@ -911,9 +869,11 @@ static void AcceptLine(const char *pszRaw, int cbRaw, BOOL bErr)
 /* 只要还有没落地的输出（刚追加失败/整页待重放），就保活刷新定时器。
    以前在 OnDoneMessage 里无条件 KillTimer，最后一次 flush 撞上异步解析就
    永久丢输出 —— 定时器按需续命才是对的。 */
+static BOOL RunCmd_LogDom(const char *tag);
+
 static void EnsureFlushTimer(void)
 {
-  if (!g_hwndMain)
+  if (!g_hwndMain || !RunCmd_OutputActive() || !bShowPreview)
     return;
   if (g_bDirty || g_bReplayAll)
     SetTimer(g_hwndMain,ID_RUNCMDTIMER,RUNCMD_FLUSH_MS,NULL);
@@ -921,7 +881,7 @@ static void EnsureFlushTimer(void)
 
 void RunCmd_Flush(void)
 {
-  if (!g_bOutputMode)
+  if (!RunCmd_OutputActive() || !bShowPreview || docBusy || docFailed || pageGeneration != docGeneration)
     return;
 
   if (!g_bRunningShown) {
@@ -935,6 +895,10 @@ void RunCmd_Flush(void)
     g_bReplayAll = TRUE;
   }
 
+  IHTMLElement *marker = GetElementById_(runPage);
+  if (!marker) return;
+  marker->lpVtbl->Release(marker);
+  ShowWindow(hwndPreview,SW_SHOWNA);
   if (g_bHeaderDirty) {
     char *h = NULL;
     int len = 0, cap = 0;
@@ -959,6 +923,7 @@ void RunCmd_Flush(void)
       g_bReplayAll = FALSE;
       g_cbDeltaSent = g_cbDelta;
       ScrollToBottom();
+      if (getenv("N2MD_RUNCMD_DOM")) RunCmd_LogDom("replay");
     }
     return;
   }
@@ -968,6 +933,7 @@ void RunCmd_Flush(void)
       g_bDirty = FALSE;
       g_cbDeltaSent = g_cbDelta;
       ScrollToBottom();
+      if (getenv("N2MD_RUNCMD_DOM")) RunCmd_LogDom("append");
     }
     /* 追加失败：g_bDirty 保持 TRUE，下个 tick 重试 */
   }
@@ -986,6 +952,7 @@ void RunCmd_Flush(void)
 --------------------------------------------------------------------------- */
 
 typedef struct tagStreamCtx {
+  UINT_PTR id;
   HANDLE hRead;
   BOOL   bErr;
   UINT   uForceCP;      /* 启动时快照，读线程不碰全局 */
@@ -996,7 +963,7 @@ typedef struct tagStreamCtx {
 
 static RunCmdEmitFn g_pfnTestEmit = NULL;
 
-static void PostLine(BOOL bErr, const char *s, int n)
+static void PostLine(StreamCtx *ctx, const char *s, int n)
 {
   char *copy;
 
@@ -1004,14 +971,14 @@ static void PostLine(BOOL bErr, const char *s, int n)
     g_pfnTestEmit(s,n);
     return;
   }
+  if (postedLines > RUNCMD_MAX_LINES || InterlockedIncrement(&postedLines) > RUNCMD_MAX_LINES+1) return;
   copy = (char*)malloc((size_t)n + 1);
   if (!copy)
     return;
   if (n > 0)
     memcpy(copy,s,(size_t)n);
   copy[n] = '\0';
-  if (!g_hwndMain ||
-      !PostMessage(g_hwndMain,WM_RUNCMD_OUTPUT,(WPARAM)(bErr ? 1 : 0),(LPARAM)copy))
+  if (stopping || !PostMessage(g_hwndMain,WM_RUNCMD_OUTPUT,(ctx->id << 1) | ctx->bErr,(LPARAM)copy))
     free(copy);
 }
 
@@ -1020,7 +987,7 @@ static void EmitLine(StreamCtx *ctx)
   int n = ctx->len;
   if (n > 0 && ctx->buf[n - 1] == '\r')
     n--;
-  PostLine(ctx->bErr,ctx->buf,n);
+  PostLine(ctx,ctx->buf,n);
   ctx->len = 0;
 }
 
@@ -1028,7 +995,7 @@ static void EmitLine(StreamCtx *ctx)
 static void EmitChunk(StreamCtx *ctx)
 {
   int cut = SafeCutLen(ctx->buf,ctx->len,ctx->uForceCP,ctx->uLegacyCP);
-  PostLine(ctx->bErr,ctx->buf,cut);
+  PostLine(ctx,ctx->buf,cut);
   memmove(ctx->buf,ctx->buf + cut,(size_t)(ctx->len - cut));
   ctx->len -= cut;
 }
@@ -1070,7 +1037,7 @@ static DWORD WINAPI ReadThreadProc(LPVOID lpParam)
   char buf[4096];
   DWORD nRead;
 
-  while (ReadFile(ctx->hRead,buf,sizeof(buf),&nRead,NULL) && nRead > 0)
+  while (!stopping && ReadFile(ctx->hRead,buf,sizeof(buf),&nRead,NULL) && nRead > 0)
     FeedBytes(ctx,buf,(int)nRead);
   /* 管道 EOF 时残留的 0 长度尾巴不要当空行投递，否则界面会多一条
      莫名其妙的空错误行（表现为末尾一个空的 run-err span）。 */
@@ -1083,15 +1050,16 @@ static DWORD WINAPI ReadThreadProc(LPVOID lpParam)
 
 static DWORD WINAPI WaitThreadProc(LPVOID lpParam)
 {
-  HANDLE hProc = (HANDLE)lpParam;
+  UINT_PTR id = (UINT_PTR)lpParam;
   DWORD dwCode = 0;
 
-  WaitForSingleObject(hProc,INFINITE);
-  GetExitCodeProcess(hProc,&dwCode);
-  if (g_hwndMain)
-    PostMessage(g_hwndMain,WM_RUNCMD_DONE,(WPARAM)dwCode,(LPARAM)hProc);
-  else
-    CloseHandle(hProc);
+  WaitForSingleObject(g_hProc,INFINITE);
+  GetExitCodeProcess(g_hProc,&dwCode);
+  WaitForMultipleObjects(2,readers,TRUE,INFINITE);
+  while (!stopping && !PostMessage(g_hwndMain,WM_RUNCMD_DONE,dwCode,id)) {
+    if (GetLastError() != ERROR_NOT_ENOUGH_QUOTA) break;
+    Sleep(10);
+  }
   return 0;
 }
 
@@ -1528,10 +1496,10 @@ static BOOL RunCmd_LogDom(const char *tag)
   int nLog = -1, nHead = -1, buttons = 0, nInBar = 0;
   FILE *fp;
 
-  if (!path || !path[0])
+  if ((!path || !path[0]) && !domPath)
     return FALSE;
 
-  pEl = GetLogElement();
+  pEl = GetElementById_(L"runlog");
   if (pEl) {
     if (SUCCEEDED(pEl->lpVtbl->get_innerHTML(pEl,&b)) && b) {
       nLog = (int)wcslen(b);
@@ -1555,6 +1523,7 @@ static BOOL RunCmd_LogDom(const char *tag)
     pEl->lpVtbl->Release(pEl);
   }
 
+  if (!path || !path[0]) return nLog >= 0;
   pEl = GetElementById_(L"runhead");
   if (pEl) {
     if (SUCCEEDED(pEl->lpVtbl->get_innerHTML(pEl,&b)) && b) {
@@ -1648,19 +1617,52 @@ BOOL RunCmd_Init(void)
   return TRUE;
 }
 
-void RunCmd_Shutdown(void)
+static void FinishWorkers(BOOL cancel)
 {
-  if (g_hwndMain)
-    KillTimer(g_hwndMain,ID_RUNCMDTIMER);
-  if (g_bRunning)
-    RunCmd_Stop();
+  RunCmd_CloseStdin();
+  if (cancel) {
+    InterlockedExchange(&stopping,TRUE);
+    if (g_hProc) TerminateProcess(g_hProc,1);
+    for (int index = 0; index < 2; ++index) {
+      if (!readers[index]) continue;
+      while (WaitForSingleObject(readers[index],10) == WAIT_TIMEOUT)
+        CancelSynchronousIo(readers[index]);
+    }
+  }
+  if (waiter) {
+    WaitForSingleObject(waiter,INFINITE);
+    CloseHandle(waiter);
+    waiter = NULL;
+  }
+  for (int index = 0; index < 2; ++index) {
+    if (readers[index]) CloseHandle(readers[index]);
+    readers[index] = NULL;
+  }
   if (g_hProc) {
+    WaitForSingleObject(g_hProc,INFINITE);
     CloseHandle(g_hProc);
     g_hProc = NULL;
   }
   if (g_hOutRd) { CloseHandle(g_hOutRd); g_hOutRd = NULL; }
   if (g_hErrRd) { CloseHandle(g_hErrRd); g_hErrRd = NULL; }
   g_bRunning = FALSE;
+  if (cancel && g_hwndMain) {
+    MSG message;
+    while (PeekMessage(&message,g_hwndMain,WM_RUNCMD_OUTPUT,WM_RUNCMD_OUTPUT,PM_REMOVE))
+      free((void*)message.lParam);
+    PeekMessage(&message,g_hwndMain,WM_RUNCMD_DONE,WM_RUNCMD_DONE,PM_REMOVE);
+  }
+}
+
+void RunCmd_Shutdown(void)
+{
+  if (g_hwndMain) {
+    KillTimer(g_hwndMain,ID_RUNCMDTIMER);
+    KillTimer(g_hwndMain,ID_RUNCMDDOMTIMER);
+    KillTimer(g_hwndMain,ID_RUNCMDINTIMER);
+  }
+  FinishWorkers(TRUE);
+  ownerDocId = 0;
   g_bOutputMode = FALSE;
   g_bRunningShown = FALSE;
   ResetSession();
@@ -1669,9 +1671,9 @@ void RunCmd_Shutdown(void)
 void RunCmd_SetCurrentFile(const WCHAR *wszPath)
 {
   if (wszPath)
-    lstrcpynW(g_wszFile,wszPath,MAX_PATH);
+    lstrcpynW(currentFile,wszPath,MAX_PATH);
   else
-    g_wszFile[0] = L'\0';
+    currentFile[0] = L'\0';
 }
 
 BOOL RunCmd_IsRunning(void)
@@ -1681,7 +1683,37 @@ BOOL RunCmd_IsRunning(void)
 
 BOOL RunCmd_OutputActive(void)
 {
-  return g_bOutputMode;
+  return g_bOutputMode && ownerDocId == boundDoc->id && !boundDoc->plain;
+}
+
+void RunCmd_Bind(void)
+{
+  if (!g_hwndMain) return;
+  KillTimer(g_hwndMain,ID_RUNCMDTIMER);
+  KillTimer(g_hwndMain,ID_RUNCMDDOMTIMER);
+  g_bRunningShown = FALSE;
+  if (!RunCmd_OutputActive()) return;
+  if (hwndPreview) ShowWindow(hwndPreview,SW_HIDE);
+  pageGeneration = docGeneration;
+  _snwprintf(runPage,COUNTOF(runPage),L"run-%llu-%llu",runId,++pageSerial);
+  g_bReplayAll = TRUE;
+  EnsureFlushTimer();
+}
+
+BOOL RunCmd_PageMatches(LPCWSTR page)
+{
+  return !docBusy && !docFailed && RunCmd_OutputActive() && bShowPreview && g_bRunningShown &&
+    pageGeneration == docGeneration && !lstrcmpW(page,runPage);
+}
+
+BOOL RunCmd_ConfirmClose(UINT_PTR id)
+{
+  return !g_bRunning || (id && ownerDocId != id) || MsgBox(MBYESNO,IDS_STOP_OWNER,g_wszFile) == IDYES;
+}
+
+void RunCmd_ReleaseOwner(UINT_PTR id)
+{
+  if (id == ownerDocId) RunCmd_Shutdown();
 }
 
 /* ---------------------------------------------------------------------------
@@ -1723,6 +1755,7 @@ static BOOL StartProcess(const WCHAR *wszCmd)
   /* 输出借用预览窗格：没开就先打开，然后整页重建 */
   if (!bShowPreview || !IsWindow(hwndPreview))
     PreviewToggle(TRUE);
+  RunCmd_Bind();
   bPreviewDocLoaded = FALSE;
 
   /* 回显命令行，让用户看到到底跑了什么（变量展开后的样子） */
@@ -1733,7 +1766,7 @@ static BOOL StartProcess(const WCHAR *wszCmd)
       WideCharToMultiByte(CP_UTF8,0,wszCmd,-1,uCmd,cbUtf8,NULL,NULL);
       DeltaNewLine();
       BufAppendStr(&g_pDelta,&g_cbDelta,&g_cbDeltaCap,"<span class=\"run-cmd\">");
-      BufAppend(&g_pDelta,&g_cbDelta,&g_cbDeltaCap,uCmd,cbUtf8 - 1);
+      HtmlAppendEscaped(&g_pDelta,&g_cbDelta,&g_cbDeltaCap,uCmd,cbUtf8 - 1);
       BufAppendStr(&g_pDelta,&g_cbDelta,&g_cbDeltaCap,"</span>");
       BufAppendStr(&g_pLog,&g_cbLog,&g_cbLogCap,"> ");
       BufAppend(&g_pLog,&g_cbLog,&g_cbLogCap,uCmd,cbUtf8 - 1);
@@ -1744,14 +1777,6 @@ static BOOL StartProcess(const WCHAR *wszCmd)
   g_bDirty = TRUE;
   RunCmd_Flush();
 
-  if (g_hProc) {
-    CloseHandle(g_hProc);
-    g_hProc = NULL;
-  }
-  if (g_hOutRd) { CloseHandle(g_hOutRd); g_hOutRd = NULL; }
-  if (g_hErrRd) { CloseHandle(g_hErrRd); g_hErrRd = NULL; }
-  if (g_hInWr)  { CloseHandle(g_hInWr);  g_hInWr  = NULL; }
-
   sa.nLength = sizeof(sa);
   sa.bInheritHandle = TRUE;
   sa.lpSecurityDescriptor = NULL;
@@ -1760,15 +1785,15 @@ static BOOL StartProcess(const WCHAR *wszCmd)
      否则 set /p / pause 读到的永远是 EOF。*/
   if (!CreatePipe(&hInRd,&g_hInWr,&sa,0))
     goto fail;
-  SetHandleInformation(g_hInWr,HANDLE_FLAG_INHERIT,0);
+  if (!SetHandleInformation(g_hInWr,HANDLE_FLAG_INHERIT,0)) goto fail;
 
   if (!CreatePipe(&g_hOutRd,&hOutWr,&sa,0))
     goto fail;
-  SetHandleInformation(g_hOutRd,HANDLE_FLAG_INHERIT,0);
+  if (!SetHandleInformation(g_hOutRd,HANDLE_FLAG_INHERIT,0)) goto fail;
 
   if (!CreatePipe(&g_hErrRd,&hErrWr,&sa,0))
     goto fail;
-  SetHandleInformation(g_hErrRd,HANDLE_FLAG_INHERIT,0);
+  if (!SetHandleInformation(g_hErrRd,HANDLE_FLAG_INHERIT,0)) goto fail;
 
   ctxOut = (StreamCtx*)calloc(1,sizeof(StreamCtx));
   ctxErr = (StreamCtx*)calloc(1,sizeof(StreamCtx));
@@ -1787,7 +1812,7 @@ static BOOL StartProcess(const WCHAR *wszCmd)
   lstrcpynW(wszCmdLine,wszCmd,COUNTOF(wszCmdLine));
   if (!CreateProcessW(NULL,wszCmdLine,NULL,NULL,TRUE,
                       CREATE_NO_WINDOW | (pEnv ? CREATE_UNICODE_ENVIRONMENT : 0),
-                      pEnv,NULL,&si,&pi))
+                      pEnv,runDirectory,&si,&pi))
     goto fail;
 
   /* 父进程必须关掉写端，否则读端永远等不到 EOF，界面会一直「运行中」*/
@@ -1799,21 +1824,23 @@ static BOOL StartProcess(const WCHAR *wszCmd)
   CloseHandle(pi.hThread);
 
   ctxOut->hRead = g_hOutRd;
+  ctxOut->id = ctxErr->id = runId;
   ctxOut->bErr  = FALSE;
   ctxErr->hRead = g_hErrRd;
   ctxErr->bErr  = TRUE;
   ctxOut->uForceCP  = ctxErr->uForceCP  = g_uForceCP;
   ctxOut->uLegacyCP = ctxErr->uLegacyCP = g_uLegacyCP;
 
-  {
-    HANDLE hT;
-    hT = CreateThread(NULL,0,ReadThreadProc,ctxOut,0,NULL);
-    if (hT) { CloseHandle(hT); ctxOut = NULL; } else goto fail;
-    hT = CreateThread(NULL,0,ReadThreadProc,ctxErr,0,NULL);
-    if (hT) { CloseHandle(hT); ctxErr = NULL; } else goto fail;
-    hT = CreateThread(NULL,0,WaitThreadProc,g_hProc,0,NULL);
-    if (hT) CloseHandle(hT); else goto fail;
-  }
+  readers[0] = CreateThread(NULL,0,ReadThreadProc,ctxOut,0,NULL);
+  if (!readers[0]) goto fail;
+  ctxOut = NULL;
+  g_hOutRd = NULL;
+  readers[1] = CreateThread(NULL,0,ReadThreadProc,ctxErr,0,NULL);
+  if (!readers[1]) goto fail;
+  ctxErr = NULL;
+  g_hErrRd = NULL;
+  waiter = CreateThread(NULL,0,WaitThreadProc,(void*)runId,0,NULL);
+  if (!waiter) goto fail;
 
   g_bRunning = TRUE;
   ok = TRUE;
@@ -1834,18 +1861,9 @@ fail:
     if (hOutWr) CloseHandle(hOutWr);
     if (hErrWr) CloseHandle(hErrWr);
     if (hInRd) CloseHandle(hInRd);
-    if (ctxOut) {
-      if (ctxOut->hRead) { CloseHandle(ctxOut->hRead); g_hOutRd = NULL; }
-      free(ctxOut);
-    }
-    if (ctxErr) {
-      if (ctxErr->hRead) { CloseHandle(ctxErr->hRead); g_hErrRd = NULL; }
-      free(ctxErr);
-    }
-    g_bRunning = FALSE;
-    if (g_hOutRd) { CloseHandle(g_hOutRd); g_hOutRd = NULL; }
-    if (g_hErrRd) { CloseHandle(g_hErrRd); g_hErrRd = NULL; }
-    if (g_hInWr)  { CloseHandle(g_hInWr);  g_hInWr  = NULL; }
+    free(ctxOut);
+    free(ctxErr);
+    FinishWorkers(TRUE);
     g_bDirty = TRUE;
     DeltaNewLine();
     BufAppendStr(&g_pDelta,&g_cbDelta,&g_cbDeltaCap,
@@ -1869,22 +1887,25 @@ BOOL RunCmd_Run(HWND hwndMain, BOOL bSaveFirst)
   g_hwndMain = hwndMain;
   g_hwndStatus = hwndMain ? GetDlgItem(hwndMain,IDC_STATUSBAR) : NULL;
 
-  if (!g_wszFile[0]) {
+  if (!currentFile[0] || boundDoc->plain) {
     if (g_hwndStatus)
       StatusSetText(g_hwndStatus,STATUS_HELP,L"先保存文件再运行");
     return FALSE;
   }
-
-  /* 运行中再触发：先停掉旧的（单实例语义）*/
-  if (g_bRunning)
-    RunCmd_Stop();
 
   if (bSaveFirst && bSaveBeforeRunningTools) {
     if (!FileSave(FALSE,TRUE,FALSE,FALSE))
       return FALSE;
   }
 
-  if (!RunCmd_BuildCommandForTest(g_wszFile,wszCmd,COUNTOF(wszCmd))) {
+  if (!RunCmd_BuildCommandForTest(currentFile,wszCmd,COUNTOF(wszCmd))) {
+    if (g_bOutputMode) {
+      StatusSetText(g_hwndStatus,STATUS_HELP,L"无法推断运行方式");
+      return FALSE;
+    }
+    ownerDocId = activeDoc->id;
+    ++runId;
+    lstrcpyW(g_wszFile,currentFile);
     g_dwExitCode = 1;
     g_bCancel = FALSE;
     g_bRunning = FALSE;
@@ -1892,6 +1913,7 @@ BOOL RunCmd_Run(HWND hwndMain, BOOL bSaveFirst)
     g_bRunningShown = FALSE;
     if (!bShowPreview || !IsWindow(hwndPreview))
       PreviewToggle(TRUE);
+    RunCmd_Bind();
     bPreviewDocLoaded = FALSE;
     DeltaNewLine();
     BufAppendStr(&g_pDelta,&g_cbDelta,&g_cbDeltaCap,
@@ -1909,7 +1931,16 @@ BOOL RunCmd_Run(HWND hwndMain, BOOL bSaveFirst)
     return FALSE;
   }
 
-  return StartProcess(wszCmd);
+  RunCmd_Shutdown();
+  ++runId;
+  ownerDocId = activeDoc->id;
+  lstrcpyW(g_wszFile,currentFile);
+  lstrcpyW(runDirectory,currentFile);
+  PathRemoveFileSpecW(runDirectory);
+  lstrcpyW(runCommand,wszCmd);
+  postedLines = 0;
+  InterlockedExchange(&stopping,FALSE);
+  return StartProcess(runCommand);
 }
 
 BOOL RunCmd_Stop(void)
@@ -1918,12 +1949,7 @@ BOOL RunCmd_Stop(void)
     return FALSE;
 
   g_bCancel = TRUE;
-  if (g_hProc)
-    TerminateProcess(g_hProc,1);
-
-  /* 关掉写端：万一子进程正阻塞在读 stdin（pause / set /p），
-     也能立即收到 EOF，不会卡着不退。*/
-  if (g_hInWr) { CloseHandle(g_hInWr); g_hInWr = NULL; }
+  RunCmd_OnDoneMessage(1,runId);
 
   if (g_hwndStatus)
     StatusSetText(g_hwndStatus,STATUS_HELP,L"已停止");
@@ -2022,8 +2048,9 @@ BOOL RunCmd_SendInput(const WCHAR *wszText)
   /* 末尾补 CRLF：cmd 的 set /p 和 pause 都等一个回车 */
   p[cb - 1] = '\r';
   p[cb]     = '\n';
-  WriteFile(g_hInWr,p,(DWORD)(cb + 1),&wr,NULL);
+  BOOL sent = WriteFile(g_hInWr,p,(DWORD)(cb + 1),&wr,NULL) && wr == (DWORD)(cb + 1);
   free(p);
+  if (!sent) return FALSE;
 
   /* 再往控制台敲一遍：pause / choice 读的是控制台缓冲区，不读 stdin。
      两条路都送，两边都能醒：set /p 拿管道，pause 拿按键。*/
@@ -2031,7 +2058,7 @@ BOOL RunCmd_SendInput(const WCHAR *wszText)
 
   /* 回显，否则用户不知道自己发没发出去 */
   cbU = WideCharToMultiByte(CP_UTF8,0,wszText,-1,NULL,0,NULL,NULL);
-  if (cbU > 1) {
+  if (cbU > 1 && !g_bTruncated && g_cbLog + cbU + 256 <= RUNCMD_LOG_BUDGET) {
     u = (char*)malloc((size_t)cbU);
     if (u) {
       WideCharToMultiByte(CP_UTF8,0,wszText,-1,u,cbU,NULL,NULL);
@@ -2062,11 +2089,11 @@ void RunCmd_CloseStdin(void)
 void RunCmd_OnOutputMessage(WPARAM wParam, LPARAM lParam)
 {
   char *psz = (char*)lParam;
-  BOOL bErr = (wParam != 0);
+  BOOL bErr = (wParam & 1);
 
   if (!psz)
     return;
-  if (!g_bOutputMode) {
+  if (!g_bOutputMode || (wParam >> 1) != runId || !g_bRunning) {
     free(psz);
     return;
   }
@@ -2074,37 +2101,18 @@ void RunCmd_OnOutputMessage(WPARAM wParam, LPARAM lParam)
   AcceptLine(psz,(int)strlen(psz),bErr);
   free(psz);
 
-  if (g_hwndMain && g_bDirty)
-    SetTimer(g_hwndMain,ID_RUNCMDTIMER,RUNCMD_FLUSH_MS,NULL);
+  EnsureFlushTimer();
 }
 
-void RunCmd_OnDoneMessage(WPARAM wParam)
+void RunCmd_OnDoneMessage(WPARAM wParam,LPARAM id)
 {
+  if ((UINT_PTR)id != runId || !g_bRunning) return;
   char tchLine[256];
   const char *cls, *label;
   /* dSec 已改为整数毫秒计算，见下方 wsprintfA */
 
   g_dwExitCode = (DWORD)wParam;
-  g_bRunning = FALSE;
-  RunCmd_CloseStdin();
-
-
-  /* 先让读线程把尾巴投递完，再收尾 */
-  {
-    MSG msg;
-    int spin;
-    for (spin = 0; spin < 20; spin++) {
-      BOOL bGot = FALSE;
-      while (PeekMessage(&msg,NULL,0,0,PM_REMOVE)) {
-        TranslateMessage(&msg);
-        DispatchMessage(&msg);
-        bGot = TRUE;
-      }
-      if (!bGot && spin > 0)
-        break;
-      Sleep(5);
-    }
-  }
+  FinishWorkers(g_bCancel);
 
   cls   = g_bCancel ? "run-stop" : (g_dwExitCode == 0 ? "run-ok" : "run-err");
   label = g_bCancel ? "\xe2\x8f\xb9 \xe5\xb7\xb2\xe5\x81\x9c\xe6\xad\xa2"
@@ -2128,19 +2136,11 @@ void RunCmd_OnDoneMessage(WPARAM wParam)
   }
   g_bDirty = TRUE;
 
+  g_bHeaderDirty = TRUE;
   RunCmd_Flush();
-  EnsureFlushTimer();   /* flush 没落地就让它继续重试 */
-  {
-    char *h = NULL;
-    int len = 0, cap = 0;
-    AppendHeader(&h,&len,&cap);
-    if (h) {
-      SetElementHtml(L"runhead",h,len);
-      free(h);
-    }
-  }
+  EnsureFlushTimer();
 
-  if (g_hwndStatus) {
+  if (g_hwndStatus && RunCmd_OutputActive() && !docBusy) {
     WCHAR wszStatus[128];
     if (g_bCancel)
       lstrcpyW(wszStatus,L"已停止");
@@ -2155,9 +2155,9 @@ void RunCmd_OnDoneMessage(WPARAM wParam)
   RunCmd_LogState("done");
   /* DOM 探针延后一点：SetHtml 走 IPersistStreamInit::Load 是异步解析，
      立刻读会拿到空文档，误判成「没渲染」。 */
-  if (getenv("N2MD_RUNCMD_LOG") && g_hwndMain) {
+  if (getenv("N2MD_RUNCMD_LOG") && RunCmd_OutputActive()) {
     KillTimer(g_hwndMain,ID_RUNCMDDOMTIMER);
-    RunCmd_OnDomTimer(g_hwndMain);   /* 第一次立即试，失败则自动续期 */
+    SetTimer(g_hwndMain,ID_RUNCMDDOMTIMER,300,NULL);
   }
 }
 
@@ -2166,6 +2166,7 @@ void RunCmd_OnDoneMessage(WPARAM wParam)
    每 300ms 试一次，读到 #runlog 就收工，最多 20 次（约 6 秒）。 */
 void RunCmd_OnDomTimer(HWND hwnd)
 {
+  if (!RunCmd_OutputActive() || docBusy || !g_bRunningShown) return;
   static int s_iTries = 0;
 
   if (s_iTries == 0)
@@ -2191,7 +2192,7 @@ void RunCmd_OnInputTimer(HWND hwnd)
   int i, n = 0;
 
   KillTimer(hwnd,ID_RUNCMDINTIMER);
-  if (!pIn || !pIn[0] || !g_bRunning)
+  if (!pIn || !pIn[0] || !g_bRunning || !RunCmd_PageMatches(runPage))
     return;
 
   /* 环境变量在 Windows 里是 UTF-16，getenv 会转成 ANSI 给你。
@@ -2285,28 +2286,14 @@ static void RunCmd_LogState(const char *tag)
    单独拆出来是为了能单测：弹文件对话框那条路没法自动化，写盘这段可以。 */
 static BOOL WriteLogToFile(const WCHAR *wszPath)
 {
-  HANDLE hFile;
-  DWORD dwWritten;
-
   if (!wszPath || !*wszPath || !g_pLog)
     return FALSE;
-
-  hFile = CreateFileW(wszPath,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,
-                      FILE_ATTRIBUTE_NORMAL,NULL);
-  if (hFile == INVALID_HANDLE_VALUE)
-    return FALSE;
-
-  /* UTF-8 BOM：记事本等工具才能正确识别中文 */
-  WriteFile(hFile,"\xEF\xBB\xBF",3,&dwWritten,NULL);
-  if (g_cbLog > 0)
-    WriteFile(hFile,g_pLog,(DWORD)g_cbLog,&dwWritten,NULL);
-  CloseHandle(hFile);
-  return TRUE;
+  return SaveExport(wszPath,g_pLog,(DWORD)g_cbLog,TRUE);
 }
 
 BOOL RunCmd_SaveLog(HWND hwndMain)
 {
-  WCHAR wszPath[MAX_PATH], wszFilter[256];
+  WCHAR wszPath[MAX_PATH];
   OPENFILENAMEW ofn;
   WCHAR *pDot;
 
@@ -2319,29 +2306,30 @@ BOOL RunCmd_SaveLog(HWND hwndMain)
   pDot = PathFindExtensionW(wszPath);
   if (pDot && *pDot)
     *pDot = L'\0';
+  if (lstrlenW(wszPath)+8 >= MAX_PATH) lstrcpyW(wszPath,L"output");
   lstrcatW(wszPath,L".log.txt");
 
   /* 双 NUL 结尾的过滤器 */
-  lstrcpyW(wszFilter,L"Text Files (*.txt)");
-  lstrcpyW(wszFilter + lstrlenW(wszFilter) + 1,L"*.txt");
-  lstrcpyW(wszFilter + lstrlenW(wszFilter) + 1,L"All Files (*.*)");
-  lstrcpyW(wszFilter + lstrlenW(wszFilter) + 1,L"*.*");
-  lstrcpyW(wszFilter + lstrlenW(wszFilter) + 1,L"");
+  static const WCHAR filter[] = L"Text Files (*.txt)\0*.txt\0All Files (*.*)\0*.*\0";
 
   ZeroMemory(&ofn,sizeof(ofn));
   ofn.lStructSize = sizeof(ofn);
   ofn.hwndOwner   = hwndMain;
-  ofn.lpstrFilter = wszFilter;
+  ofn.lpstrFilter = filter;
   ofn.lpstrFile   = wszPath;
   ofn.nMaxFile    = COUNTOF(wszPath);
   ofn.lpstrDefExt = L"txt";
-  ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST |
+  ofn.Flags = OFN_PATHMUSTEXIST |
               OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
 
   if (!GetSaveFileNameW(&ofn))
     return FALSE;
 
-  if (!WriteLogToFile(wszPath)) {
+  char *snapshot = _strdup(g_pLog);
+  if (!snapshot) return FALSE;
+  BOOL saved = SaveExport(wszPath,snapshot,(DWORD)strlen(snapshot),TRUE);
+  free(snapshot);
+  if (!saved) {
     StatusSetText(GetDlgItem(hwndMain,IDC_STATUSBAR),STATUS_HELP,L"保存失败");
     return FALSE;
   }

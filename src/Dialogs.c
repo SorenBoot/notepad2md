@@ -45,7 +45,8 @@ extern int fNoFileVariables;
 extern BOOL bNoEncodingTags;
 extern BOOL bFixLineEndings;
 extern BOOL bAutoStripBlanks;
-extern WCHAR szCurFile[MAX_PATH+40];
+#include "DocTabs.h"
+#define szCurFile (boundDoc->path)
 
 
 //=============================================================================
@@ -1393,7 +1394,7 @@ BOOL FileMRUDlg(HWND hwnd,LPWSTR lpstrFile)
 //            102 Radio Button
 //            103 Check Box
 //
-extern int iFileWatchingMode;
+#define iFileWatchingMode (boundDoc->watch)
 extern BOOL bResetFileWatching;
 
 INT_PTR CALLBACK ChangeNotifyDlgProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
@@ -1768,10 +1769,10 @@ BOOL LongLineSettingsDlg(HWND hwnd,UINT uidDlg,int *iNumber)
 //            103 Check
 //            104 Check
 //
-extern int iTabWidth;
-extern int iIndentWidth;
-extern BOOL bTabsAsSpaces;
-extern BOOL bTabIndents;
+#define iTabWidth (boundDoc->view.tabWidth)
+#define iIndentWidth (boundDoc->view.indentWidth)
+#define bTabsAsSpaces (boundDoc->view.spaces)
+#define bTabIndents (boundDoc->view.tabIndents)
 extern BOOL bBackspaceUnindents;
 
 INT_PTR CALLBACK TabSettingsDlgProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)

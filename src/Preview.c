@@ -44,6 +44,8 @@
 #include <stdio.h>
 
 #include "Preview.h"
+#include "RunCmd.h"
+extern BOOL docBusy;
 
 
 #ifdef PREVIEW_DEBUG
@@ -255,17 +257,21 @@ static HRESULT STDMETHODCALLTYPE Bridge_Invoke(IDispatch *This, DISPID dispIdMem
   if (!(wFlags & DISPATCH_METHOD))
     return DISP_E_MEMBERNOTFOUND;
 
-  /* MDInputEOF 不带参数：关掉 stdin 写端，子进程读到 EOF */
+  if (dispIdMember == MD_DISPID_EOF || dispIdMember == MD_DISPID_SAVELOG || dispIdMember == MD_DISPID_INPUT) {
+    UINT count = dispIdMember == MD_DISPID_INPUT ? 2 : 1;
+    if (!pDispParams || pDispParams->cArgs != count || pDispParams->rgvarg[0].vt != VT_BSTR ||
+        !RunCmd_PageMatches(pDispParams->rgvarg[0].bstrVal)) return S_FALSE;
+  }
   if (dispIdMember == MD_DISPID_EOF) {
     extern void RunCmd_CloseStdin(void);
     RunCmd_CloseStdin();
     return S_OK;
   }
 
-  /* MDSaveLog 不带参数：把「运行当前文件」的输出另存为 .txt */
   if (dispIdMember == MD_DISPID_SAVELOG) {
-    extern BOOL RunCmd_SaveLog(HWND);
+    docBusy = TRUE;
     RunCmd_SaveLog(g_hwndHostForClip);
+    docBusy = FALSE;
     return S_OK;
   }
 
@@ -273,7 +279,7 @@ static HRESULT STDMETHODCALLTYPE Bridge_Invoke(IDispatch *This, DISPID dispIdMem
     return E_INVALIDARG;
 
   {
-    VARIANT *pv = &pDispParams->rgvarg[0];   /* 参数按逆序：第一个参数在 rgvarg[0] */
+    VARIANT *pv = &pDispParams->rgvarg[pDispParams->cArgs-1];
     VARIANT vt;
     HRESULT hr;
 

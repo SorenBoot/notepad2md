@@ -28,7 +28,7 @@
 
 
 extern NP2ENCODING mEncoding[];
-extern int iEncoding;
+#include "DocTabs.h"
 
 
 typedef struct {
@@ -598,11 +598,11 @@ static void TC_DigestUpdate(HWND hwnd,const TCTEXT *pt)
     case TC_DIG_ANSI:    cp = GetACP(); break;
     case TC_DIG_UTF16LE: cp = 1200; break;
     default: {
-        UINT uFlags = mEncoding[iEncoding].uFlags;
+        UINT uFlags = mEncoding[boundDoc->encoding].uFlags;
         if (uFlags & NCP_UNICODE)
           cp = (uFlags & NCP_UNICODE_REVERSE) ? 1201 : 1200;
         else if (uFlags & NCP_8BIT)
-          cp = mEncoding[iEncoding].uCodePage;
+          cp = mEncoding[boundDoc->encoding].uCodePage;
         else
           bRaw = TRUE;   // UTF-8 or ANSI: the editor buffer is what gets saved
       }

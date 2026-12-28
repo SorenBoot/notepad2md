@@ -20,6 +20,8 @@
 
 
 
+#pragma once
+
 // extern "C" declarations of Scintilla functions
 BOOL Scintilla_RegisterClasses(void*);
 BOOL Scintilla_ReleaseResources();
@@ -70,7 +72,6 @@ HWND  EditCreate(HWND);
 void  EditSetNewText(HWND,char*,DWORD);
 BOOL  EditConvertText(HWND,UINT,UINT,BOOL);
 extern BOOL bSmartEncodingDetect;
-extern int  iEncDetectConfidence;
 int   Encoding_FindUtf32(BOOL,BOOL);
 BOOL  EditSetNewEncoding(HWND,int,int,BOOL,BOOL);
 char* EditGetClipboardText(HWND);

@@ -197,6 +197,10 @@
 #define IDM_FILE_MANAGEFAV              40019
 #define IDM_FILE_RECENT                 40020
 #define IDM_FILE_EXIT                   40021
+#define IDM_TAB_CLOSE                   40034
+#define IDM_TAB_PREVIOUS                40035
+#define IDM_TAB_NEXT                    40036
+#define IDM_TAB_LIST                    40037
 #define IDM_ENCODING_ANSI               40100
 #define IDM_ENCODING_UNICODE            40101
 #define IDM_ENCODING_UNICODEREV         40102
@@ -469,6 +473,12 @@
 #define IDS_WARNLOADBIGFILE             50017
 #define IDS_ERR_DROP                    50018
 #define IDS_ASK_SAVE                    50019
+#define IDS_TARGET_OPEN                 50991
+#define IDS_DISK_CONFLICT               50992
+#define IDS_SYNC_FAILED                 50993
+#define IDS_DISK_UNKNOWN                50994
+#define IDS_STOP_OWNER                  50995
+#define IDS_CONFIRM_REPLACE             50996
 #define IDS_ASK_REVERT                  50020
 #define IDS_ASK_RECODE                  50021
 #define IDS_ASK_CREATE                  50022

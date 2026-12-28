@@ -49,6 +49,8 @@ TARGET      := $(OUTDIR)/notepad2md.exe
 # Notepad2 本体
 N2_C_SRC   := \
 	../src/Notepad2.c \
+	../src/DocTabs.c \
+	../src/TabBar.c \
 	../src/Edit.c \
 	../src/Dialogs.c \
 	../src/Styles.c \
@@ -153,6 +155,10 @@ RES_FILES := \
 
 all: dirs $(TARGET)
 
+$(N2_C_SRC:.c=.o) $(MD_SRC:.c=.o): ../src/DocTabs.h
+../src/Notepad2.o ../src/TabBar.o: ../src/TabBar.h ../src/resource.h
+../src/Notepad2.o: ../src/version.h
+
 dirs:
 	@mkdir -p $(OUTDIR) obj
 
@@ -169,7 +175,7 @@ $(TARGET): $(OBJ)
 %.o: %.cpp
 	$(CXX) $(ARCH) $(DEFINES) $(INCLUDES) $(OPT) $(WARN) -c $< -o $@
 
-$(RES_OBJ): ../src/Notepad2.rc ../src/resource.h $(RES_FILES)
+$(RES_OBJ): ../src/Notepad2.rc ../src/resource.h ../src/version.h $(RES_FILES)
 	$(RC) $(DEFINES) -I../res -I../src -o $@ $<
 
 run: all

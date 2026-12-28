@@ -48,6 +48,10 @@ BOOL RunCmd_IsRunning(void);
 
 /* 预览窗格当前是否被运行输出占用（PreviewUpdate 靠它让路）*/
 BOOL RunCmd_OutputActive(void);
+void RunCmd_Bind(void);
+BOOL RunCmd_PageMatches(LPCWSTR page);
+BOOL RunCmd_ConfirmClose(UINT_PTR id);
+void RunCmd_ReleaseOwner(UINT_PTR id);
 
 /* 关掉输出、恢复 Markdown 预览 */
 BOOL RunCmd_CloseOutput(void);
@@ -65,7 +69,7 @@ void RunCmd_OnOutputMessage(WPARAM wParam, LPARAM lParam);
 void RunCmd_OnDomTimer(HWND hwnd);
 
 /* 主线程：进程结束 */
-void RunCmd_OnDoneMessage(WPARAM wParam);
+void RunCmd_OnDoneMessage(WPARAM wParam,LPARAM runId);
 
 /* 「存日志」：另存为 UTF-8 .txt */
 BOOL RunCmd_SaveLog(HWND hwndMain);

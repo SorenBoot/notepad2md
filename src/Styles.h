@@ -75,6 +75,7 @@ void   Style_Save();
 BOOL   Style_Import(HWND);
 BOOL   Style_Export(HWND);
 void   Style_SetLexer(HWND,PEDITLEXER);
+void   Style_ApplyView(HWND,PEDITLEXER);
 void   Style_SetLongLineColors(HWND);
 void   Style_SetCurrentLineBackground(HWND);
 void   Style_SetLexerFromFile(HWND,LPCWSTR);

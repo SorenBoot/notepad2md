@@ -31,6 +31,10 @@
 
 //==== Data Type for WM_COPYDATA ==============================================
 #define DATA_NOTEPAD2_PARAMS 0xFB10
+#define DATA_QUERY_DOCUMENT 0xFB11
+#define DATA_ACTIVATE_DOCUMENT 0xFB12
+#define DOCUMENT_FOUND 0xFB13
+#define DOCUMENT_BUSY 0xFB14
 typedef struct np2params {
 
   int   flagFileSpecified;
@@ -154,7 +158,6 @@ void OutputToggle(BOOL bShow);
 
 /* exe 所在目录（Output 模块用作工作目录的最终回退值） */
 extern WCHAR g_wchWorkingDirectory[MAX_PATH];
-extern BOOL  bPlainTextMode;   /* P3: > 1 GiB document, no lexer/preview/outline */
 
 
 BOOL FileIO(BOOL,LPCWSTR,BOOL,int*,int*,BOOL*,BOOL*,BOOL*,BOOL,BOOL*,BOOL*);

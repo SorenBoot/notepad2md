@@ -287,7 +287,7 @@ HWND EditCreate(HWND hwndParent)
 //  EditSetNewText()
 //
 extern BOOL bFreezeAppTitle;
-extern FILEVARS fvCurFile;
+#include "DocTabs.h"
 
 void EditSetNewText(HWND hwnd,char* lpstrText,DWORD cbText)
 {
@@ -323,6 +323,30 @@ void EditSetNewText(HWND hwnd,char* lpstrText,DWORD cbText)
 //
 //  EditConvertText()
 //
+static BOOL ConvertBuffer(HWND hwnd,UINT page,char *text,int length)
+{
+  if (!DocCandidate()) return FALSE;
+  const sptr_t pointer = boundDoc->pointer;
+  const UINT_PTR id = boundDoc->id;
+  *boundDoc = *activeDoc;
+  boundDoc->pointer = pointer;
+  boundDoc->id = id;
+  boundDoc->next = NULL;
+  boundDoc->view.ranges = NULL;
+  boundDoc->view.folds = NULL;
+  boundDoc->view.foldCount = 0;
+  boundDoc->converted = length || DocDirty(activeDoc);
+  SendMessage(hwnd,SCI_SETCODEPAGE,page,0);
+  SendMessage(hwnd,SCI_SETEOLMODE,boundDoc->eol,0);
+  EditSetNewText(hwnd,text,length);
+  Style_SetLexer(hwnd,pLexCurrent);
+  if (SendMessage(hwnd,SCI_GETLENGTH,0,0) != length || SendMessage(hwnd,SCI_GETCODEPAGE,0,0) != page) {
+    DocRollback();
+    return FALSE;
+  }
+  return DocCommit(TRUE);
+}
+
 BOOL EditConvertText(HWND hwnd,UINT cpSource,UINT cpDest,BOOL bSetSavePoint)
 {
   struct TextRange tr = { { 0, -1 }, NULL };
@@ -335,23 +359,8 @@ BOOL EditConvertText(HWND hwnd,UINT cpSource,UINT cpDest,BOOL bSetSavePoint)
 
   length = (int)SendMessage(hwnd,SCI_GETLENGTH,0,0);
 
-  if (length == 0) {
-    SendMessage(hwnd,SCI_CANCEL,0,0);
-    SendMessage(hwnd,SCI_SETUNDOCOLLECTION,0,0);
-    SendMessage(hwnd,SCI_EMPTYUNDOBUFFER,0,0);
-    SendMessage(hwnd,SCI_CLEARALL,0,0);
-    SendMessage(hwnd,SCI_MARKERDELETEALL,(WPARAM)-1,0);
-    SendMessage(hwnd,SCI_SETCODEPAGE,cpDest,0);
-    SendMessage(hwnd,SCI_SETUNDOCOLLECTION,1,0);
-    SendMessage(hwnd,EM_EMPTYUNDOBUFFER,0,0);
-    SendMessage(hwnd,SCI_GOTOPOS,0,0);
-    SendMessage(hwnd,SCI_CHOOSECARETX,0,0);
-
-    if (bSetSavePoint)
-      SendMessage(hwnd,SCI_SETSAVEPOINT,0,0);
-  }
-
-  else {
+  if (!length) return ConvertBuffer(hwnd,cpDest,"",0);
+  {
     BOOL bDefaultCharUsed = FALSE;
     SIZE_T cbBuf1 = (SIZE_T)length * 5 + 2;
     SIZE_T cbBuf2 = (SIZE_T)length * 3 + 2;
@@ -406,22 +415,11 @@ BOOL EditConvertText(HWND hwnd,UINT cpSource,UINT cpDest,BOOL bSetSavePoint)
       return(FALSE);
     }
 
-    SendMessage(hwnd,SCI_CANCEL,0,0);
-    SendMessage(hwnd,SCI_SETUNDOCOLLECTION,0,0);
-    SendMessage(hwnd,SCI_EMPTYUNDOBUFFER,0,0);
-    SendMessage(hwnd,SCI_CLEARALL,0,0);
-    SendMessage(hwnd,SCI_MARKERDELETEALL,(WPARAM)-1,0);
-    SendMessage(hwnd,SCI_SETCODEPAGE,cpDest,0);
-    SendMessage(hwnd,SCI_ADDTEXT,cbText,(LPARAM)pchText);
-    SendMessage(hwnd,SCI_EMPTYUNDOBUFFER,0,0);
-    SendMessage(hwnd,SCI_SETUNDOCOLLECTION,1,0);
-    SendMessage(hwnd,SCI_GOTOPOS,0,0);
-    SendMessage(hwnd,SCI_CHOOSECARETX,0,0);
-
-    GlobalFree(pchText);
     GlobalFree(pwchText);
+    BOOL ok = ConvertBuffer(hwnd,cpDest,pchText,cbText);
+    GlobalFree(pchText);
+    return ok;
   }
-  return(TRUE);
 }
 
 
@@ -445,12 +443,10 @@ BOOL EditSetNewEncoding(HWND hwnd,int iCurrentEncoding,int iNewEncoding,BOOL bNo
       if ((iCurrentEncoding == CPI_DEFAULT || iNewEncoding == CPI_DEFAULT) &&
           (bNoUI || bIsEmptyUndoHistory || InfoBox(MBYESNO,L"MsgConv2",IDS_ASK_ENCODING2) == IDYES)) {
 
-        EditConvertText(hwnd,
+        return EditConvertText(hwnd,
           (mEncoding[iCurrentEncoding].uFlags & NCP_DEFAULT) ? iDefaultCodePage : SC_CP_UTF8,
           (mEncoding[iNewEncoding].uFlags & NCP_DEFAULT) ? iDefaultCodePage : SC_CP_UTF8,
           bSetSavePoint);
-
-        return(TRUE);
       }
 
       else
@@ -462,14 +458,13 @@ BOOL EditSetNewEncoding(HWND hwnd,int iCurrentEncoding,int iNewEncoding,BOOL bNo
 
       BeginWaitCursor();
 
-      EditConvertText(hwnd,
+      BOOL converted = EditConvertText(hwnd,
         (mEncoding[iCurrentEncoding].uFlags & NCP_DEFAULT) ? iDefaultCodePage : SC_CP_UTF8,
         (mEncoding[iNewEncoding].uFlags & NCP_DEFAULT) ? iDefaultCodePage : SC_CP_UTF8,
         FALSE);
 
       EndWaitCursor();
-
-      return(TRUE);
+      return converted;
     }
 
     else
@@ -1113,7 +1108,7 @@ BOOL IsUnicode(const char* pBuffer,int cb,LPBOOL lpbBOM,LPBOOL lpbReverse)
           ? TRUE : FALSE;
 
     if (lpbReverse)
-      *lpbReverse = (bHasRBOM || (i & IS_TEXT_UNICODE_REVERSE_MASK)) ? TRUE : FALSE;
+      *lpbReverse = bHasRBOM || (!bHasBOM && (i & IS_TEXT_UNICODE_REVERSE_MASK));
 
     return TRUE;
   }
@@ -1543,7 +1538,6 @@ static INT UTF8_mbslen(LPCSTR source, INT byte_length)
 //  Load-time detection via Enc_Detect (Settings: SmartEncodingDetect)
 //
 BOOL bSmartEncodingDetect = TRUE;
-int  iEncDetectConfidence = 100;   // < 100 only for a guessed legacy code page
 
 #define SMART_FALLBACK 0
 #define SMART_LOADED   1
@@ -1955,7 +1949,8 @@ BOOL EditLoadFile(
 
   // 64-bit size. GetFileSize() would only return the low DWORD and silently
   // truncate anything above 4 GB (or produce an empty doc between 2 and 4 GB).
-  if (!GetFileSizeEx(hFile,&liFileSize) || liFileSize.QuadPart < 0) {
+  if (!GetFileInformationByHandle(hFile,&boundDoc->baseline) ||
+      !GetFileSizeEx(hFile,&liFileSize) || liFileSize.QuadPart < 0) {
     CloseHandle(hFile);
     iSrcEncoding = -1;
     iWeakSrcEncoding = -1;
@@ -2024,6 +2019,8 @@ BOOL EditLoadFile(
     }
     cbData += cbGot;
   }
+  bReadSuccess = bReadSuccess && GetFileInformationByHandle(hFile,&boundDoc->observed) &&
+    DiskEqual(&boundDoc->baseline,&boundDoc->observed);
   dwLastIOError = GetLastError();
   CloseHandle(hFile);
 
@@ -2458,62 +2455,13 @@ static BOOL EditWriteAll(HANDLE hFile,const void *p,SIZE_T cb)
 //
 //  EditSaveFile()
 //
-BOOL EditSaveFile(
-       HWND hwnd,
-       LPCWSTR pszFile,
-       int iEncoding,
-       BOOL *pbCancelDataLoss,
-       BOOL bSaveCopy)
+static BOOL WriteEncoded(HWND hwnd,DOCWRITE *output,int iEncoding,BOOL *pbCancelDataLoss,SIZE_T *resultSize)
 {
-
-  HANDLE hFile;
+  HANDLE hFile = output->file;
   BOOL   bWriteSuccess;
 
   char* lpData;
   SIZE_T cbData;
-  DWORD dwBytesWritten;
-
-  *pbCancelDataLoss = FALSE;
-
-  hFile = CreateFile(pszFile,
-                     GENERIC_WRITE,
-                     FILE_SHARE_READ|FILE_SHARE_WRITE,
-                     NULL,
-                     OPEN_ALWAYS,
-                     FILE_ATTRIBUTE_NORMAL,
-                     NULL);
-  dwLastIOError = GetLastError();
-
-  // failure could be due to missing attributes (2k/XP)
-  if (hFile == INVALID_HANDLE_VALUE)
-  {
-    DWORD dwAttributes = GetFileAttributes(pszFile);
-    if (dwAttributes != INVALID_FILE_ATTRIBUTES)
-    {
-      dwAttributes = dwAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
-      hFile = CreateFile(pszFile,
-                        GENERIC_WRITE,
-                        FILE_SHARE_READ|FILE_SHARE_WRITE,
-                        NULL,
-                        OPEN_ALWAYS,
-                        FILE_ATTRIBUTE_NORMAL | dwAttributes,
-                        NULL);
-      dwLastIOError = GetLastError();
-    }
-  }
-
-  if (hFile == INVALID_HANDLE_VALUE)
-    return FALSE;
-
-  // ensure consistent line endings
-  if (bFixLineEndings) {
-    SendMessage(hwnd,SCI_CONVERTEOLS,SendMessage(hwnd,SCI_GETEOLMODE,0,0),0);
-    EditFixPositions(hwnd);
-  }
-
-  // strip trailing blanks
-  if (bAutoStripBlanks)
-    EditStripTrailingBlanks(hwnd,TRUE);
 
   // get text
   cbData = (SIZE_T)SendMessage(hwnd,SCI_GETLENGTH,0,0);
@@ -2523,14 +2471,55 @@ BOOL EditSaveFile(
     MsgBox(MBWARN,IDS_ERR_SAVE_MEMORY);
     return FALSE;
   }
-  SendMessage(hwnd,SCI_GETTEXT,(WPARAM)(cbData + 1),(LPARAM)lpData);
+  if (SendMessage(hwnd,SCI_GETTEXT,(WPARAM)(cbData + 1),(LPARAM)lpData) != cbData) {
+    GlobalFree(lpData);
+    CloseHandle(hFile);
+    dwLastIOError = ERROR_READ_FAULT;
+    return FALSE;
+  }
+
+  if (bAutoStripBlanks || bFixLineEndings) {
+    char *clean = GlobalAlloc(GPTR,cbData * 2 + 1);
+    if (!clean) {
+      GlobalFree(lpData);
+      CloseHandle(hFile);
+      return FALSE;
+    }
+    SIZE_T used = 0;
+    int mode = SendMessage(hwnd,SCI_GETEOLMODE,0,0);
+    for (SIZE_T pos = 0; pos <= cbData; ++pos) {
+      if (pos < cbData && lpData[pos] != '\r' && lpData[pos] != '\n') {
+        clean[used++] = lpData[pos];
+        continue;
+      }
+      if (bAutoStripBlanks)
+        while (used && (clean[used-1] == ' ' || clean[used-1] == '\t')) --used;
+      if (pos == cbData) break;
+      if (!bFixLineEndings) {
+        clean[used++] = lpData[pos];
+        continue;
+      }
+      if (lpData[pos] == '\r' && lpData[pos+1] == '\n') ++pos;
+      if (mode != SC_EOL_LF) clean[used++] = '\r';
+      if (mode != SC_EOL_CR) clean[used++] = '\n';
+    }
+    GlobalFree(lpData);
+    lpData = clean;
+    cbData = used;
+    if (LG_DocTooLarge(used)) {
+      GlobalFree(clean);
+      CloseHandle(hFile);
+      MsgBox(MBWARN,IDS_ERR_SAVE_LIMIT);
+      return FALSE;
+    }
+  }
+  *resultSize = cbData;
 
   if (cbData == 0) {
-    LARGE_INTEGER liDiskSize;
-    // Last line of defence: an empty document must not silently truncate a
-    // non-empty file on disk (e.g. after a load that only appeared to succeed).
-    if (GetFileSizeEx(hFile,&liDiskSize) && liDiskSize.QuadPart > 0 &&
-        InfoBox(MBYESNO,L"MsgSaveEmpty",IDS_WARN_SAVEEMPTY) != IDYES) {
+    GlobalFree(lpData);
+    BY_HANDLE_FILE_INFORMATION target;
+    if (!DiskRead(output->path,&target) || ((target.nFileSizeHigh || target.nFileSizeLow) &&
+        MsgBox(MBYESNO,IDS_WARN_SAVEEMPTY) != IDYES)) {
       CloseHandle(hFile);
       *pbCancelDataLoss = TRUE;   // suppress the generic save-error box
       dwLastIOError = ERROR_CANCELLED;
@@ -2639,9 +2628,9 @@ BOOL EditSaveFile(
       bWriteSuccess = SetEndOfFile(hFile);
       if (bWriteSuccess && (mEncoding[iEncoding].uFlags & NCP_UNICODE_BOM)) {
         if (mEncoding[iEncoding].uFlags & NCP_UNICODE_REVERSE)
-          bWriteSuccess = WriteFile(hFile,(LPCVOID)"\xFE\xFF",2,&dwBytesWritten,NULL);
+          bWriteSuccess = EditWriteAll(hFile,"\xFE\xFF",2);
         else
-          bWriteSuccess = WriteFile(hFile,(LPCVOID)"\xFF\xFE",2,&dwBytesWritten,NULL);
+          bWriteSuccess = EditWriteAll(hFile,"\xFF\xFE",2);
       }
       if (bWriteSuccess)
         bWriteSuccess = EditWriteAll(hFile,lpDataWide,(SIZE_T)cbDataWide * sizeof(WCHAR));
@@ -2655,7 +2644,7 @@ BOOL EditSaveFile(
     {
       bWriteSuccess = SetEndOfFile(hFile);
       if (bWriteSuccess && (mEncoding[iEncoding].uFlags & NCP_UTF8_SIGN))
-        bWriteSuccess = WriteFile(hFile,(LPCVOID)"\xEF\xBB\xBF",3,&dwBytesWritten,NULL);
+        bWriteSuccess = EditWriteAll(hFile,"\xEF\xBB\xBF",3);
       if (bWriteSuccess)
         bWriteSuccess = EditWriteAll(hFile,lpData,cbData);
       dwLastIOError = GetLastError();
@@ -2744,14 +2733,6 @@ BOOL EditSaveFile(
 
       if (bSwitchUtf8) {
         GlobalFree(out);
-        GlobalFree(lpData);
-        lpData = GlobalAlloc(GPTR,cbData + 1);
-        if (!lpData) {
-          CloseHandle(hFile);
-          MsgBox(MBWARN,IDS_ERR_SAVE_MEMORY);
-          return FALSE;
-        }
-        SendMessage(hwnd,SCI_GETTEXT,(WPARAM)(cbData + 1),(LPARAM)lpData);
         *pbCancelDataLoss = 2;   // signals "switched to UTF-8"
         bWriteSuccess = SetEndOfFile(hFile) && EditWriteAll(hFile,lpData,cbData);
         GlobalFree(lpData);
@@ -2771,19 +2752,42 @@ BOOL EditSaveFile(
     }
   }
 
-  CloseHandle(hFile);
+  bWriteSuccess = bWriteSuccess && FlushFileBuffers(hFile);
+  return CloseHandle(hFile) && bWriteSuccess;
+}
 
-  if (bWriteSuccess)
-  {
-    if (!bSaveCopy)
-      SendMessage(hwnd,SCI_SETSAVEPOINT,0,0);
-
-    return TRUE;
-  }
-
-  else
+BOOL EditSaveFile(HWND hwnd,LPCWSTR pszFile,int encoding,BOOL *decision,BOOL copy)
+{
+  DOCWRITE output;
+  SIZE_T size;
+  if (!DocPrepare(&output,pszFile,copy,decision)) return FALSE;
+  BOOL ok = WriteEncoded(hwnd,&output,encoding,decision,&size);
+  if (!DocFinish(&output,ok,decision)) {
+    if (*decision == 2) *decision = FALSE;
     return FALSE;
-
+  }
+  if (copy) return TRUE;
+  SendMessage(hwnd,SCI_SETSTATUS,SC_STATUS_OK,0);
+  if (bFixLineEndings || bAutoStripBlanks) {
+    SendMessage(hwnd,SCI_BEGINUNDOACTION,0,0);
+    if (bFixLineEndings) {
+      SendMessage(hwnd,SCI_CONVERTEOLS,SendMessage(hwnd,SCI_GETEOLMODE,0,0),0);
+      EditFixPositions(hwnd);
+    }
+    if (bAutoStripBlanks) EditStripTrailingBlanks(hwnd,TRUE);
+    SendMessage(hwnd,SCI_ENDUNDOACTION,0,0);
+  }
+  if (SendMessage(hwnd,SCI_GETSTATUS,0,0) || SendMessage(hwnd,SCI_GETLENGTH,0,0) != size) {
+    boundDoc->converted = TRUE;
+    *decision = TRUE;
+    MsgBox(MBWARN,IDS_SYNC_FAILED,pszFile);
+    return FALSE;
+  }
+  SendMessage(hwnd,SCI_SETSAVEPOINT,0,0);
+  boundDoc->baseline = boundDoc->observed = output.expected;
+  boundDoc->pending = boundDoc->deleted = FALSE;
+  boundDoc->converted = FALSE;
+  return TRUE;
 }
 
 
@@ -6003,6 +6007,8 @@ INT_PTR CALLBACK EditFindReplaceDlgProcW(HWND hwnd,UINT umsg,WPARAM wParam,LPARA
 
   static UINT uCPEdit;
 
+  if (umsg == WM_COMMAND && (docBusy || docFailed)) return TRUE;
+
   switch(umsg)
   {
 
@@ -6383,11 +6389,11 @@ INT_PTR CALLBACK EditFindReplaceDlgProcW(HWND hwnd,UINT umsg,WPARAM wParam,LPARA
           break;
 
         case IDACC_FIND:
-          PostMessage(GetParent(hwnd),WM_COMMAND,MAKELONG(IDM_EDIT_FIND,1),0);
+          SendMessage(GetParent(hwnd),WM_COMMAND,MAKELONG(IDM_EDIT_FIND,1),0);
           break;
 
         case IDACC_REPLACE:
-          PostMessage(GetParent(hwnd),WM_COMMAND,MAKELONG(IDM_EDIT_REPLACE,1),0);
+          SendMessage(GetParent(hwnd),WM_COMMAND,MAKELONG(IDM_EDIT_REPLACE,1),0);
           break;
 
         case IDACC_SAVEPOS:
@@ -6400,16 +6406,16 @@ INT_PTR CALLBACK EditFindReplaceDlgProcW(HWND hwnd,UINT umsg,WPARAM wParam,LPARA
           break;
 
         case IDACC_FINDNEXT:
-          PostMessage(hwnd,WM_COMMAND,MAKELONG(IDOK,1),0);
+          SendMessage(hwnd,WM_COMMAND,MAKELONG(IDOK,1),0);
           break;
 
         case IDACC_FINDPREV:
-          PostMessage(hwnd,WM_COMMAND,MAKELONG(IDC_FINDPREV,1),0);
+          SendMessage(hwnd,WM_COMMAND,MAKELONG(IDC_FINDPREV,1),0);
           break;
 
         case IDACC_REPLACENEXT:
           if (GetDlgItem(hwnd,IDC_REPLACE) != NULL)
-            PostMessage(hwnd,WM_COMMAND,MAKELONG(IDC_REPLACE,1),0);
+            SendMessage(hwnd,WM_COMMAND,MAKELONG(IDC_REPLACE,1),0);
           break;
 
         case IDACC_SAVEFIND:
@@ -6455,9 +6461,9 @@ INT_PTR CALLBACK EditFindReplaceDlgProcW(HWND hwnd,UINT umsg,WPARAM wParam,LPARA
           case NM_RETURN:
             if (pnmhdr->idFrom == IDC_TOGGLEFINDREPLACE) {
               if (GetDlgItem(hwnd,IDC_REPLACE))
-                PostMessage(GetParent(hwnd),WM_COMMAND,MAKELONG(IDM_EDIT_FIND,1),0);
+                SendMessage(GetParent(hwnd),WM_COMMAND,MAKELONG(IDM_EDIT_FIND,1),0);
               else
-                PostMessage(GetParent(hwnd),WM_COMMAND,MAKELONG(IDM_EDIT_REPLACE,1),0);
+                SendMessage(GetParent(hwnd),WM_COMMAND,MAKELONG(IDM_EDIT_REPLACE,1),0);
             }
             break;
         }
@@ -7977,65 +7983,32 @@ BOOL FileVars_Init(char *lpData,SIZE_T cbData,LPFILEVARS lpfv) {
 //
 //  FileVars_Apply()
 //
-extern int iTabWidth;
 extern int iTabWidthG;
-extern int iIndentWidth;
 extern int iIndentWidthG;
-extern BOOL bTabsAsSpaces;
 extern BOOL bTabsAsSpacesG;
-extern BOOL bTabIndents;
 extern BOOL bTabIndentsG;
-extern int fWordWrap;
 extern int fWordWrapG;
 extern int iWordWrapMode;
-extern int iLongLinesLimit;
 extern int iLongLinesLimitG;
-extern int iWrapCol;
 
 BOOL FileVars_Apply(HWND hwnd,LPFILEVARS lpfv) {
 
-  if (lpfv->mask & FV_TABWIDTH)
-    iTabWidth = lpfv->iTabWidth;
-  else
-    iTabWidth = iTabWidthG;
-  SendMessage(hwnd,SCI_SETTABWIDTH,iTabWidth,0);
-
-  if (lpfv->mask & FV_INDENTWIDTH)
-    iIndentWidth = lpfv->iIndentWidth;
-  else if (lpfv->mask & FV_TABWIDTH)
-    iIndentWidth = 0;
-  else
-    iIndentWidth = iIndentWidthG;
-  SendMessage(hwnd,SCI_SETINDENT,iIndentWidth,0);
-
-  if (lpfv->mask & FV_TABSASSPACES)
-    bTabsAsSpaces = lpfv->bTabsAsSpaces;
-  else
-    bTabsAsSpaces = bTabsAsSpacesG;
-  SendMessage(hwnd,SCI_SETUSETABS,!bTabsAsSpaces,0);
-
-  if (lpfv->mask & FV_TABINDENTS)
-    bTabIndents = lpfv->bTabIndents;
-  else
-    bTabIndents = bTabIndentsG;
-  SendMessage(hwndEdit,SCI_SETTABINDENTS,bTabIndents,0);
-
-  if (lpfv->mask & FV_WORDWRAP)
-    fWordWrap = lpfv->fWordWrap;
-  else
-    fWordWrap = fWordWrapG;
-  if (!fWordWrap)
-    SendMessage(hwndEdit,SCI_SETWRAPMODE,SC_WRAP_NONE,0);
-  else
-    SendMessage(hwndEdit,SCI_SETWRAPMODE,(iWordWrapMode == 0) ? SC_WRAP_WORD : SC_WRAP_CHAR,0);
-
-  if (lpfv->mask & FV_LONGLINESLIMIT)
-    iLongLinesLimit = lpfv->iLongLinesLimit;
-  else
-    iLongLinesLimit = iLongLinesLimitG;
-  SendMessage(hwnd,SCI_SETEDGECOLUMN,iLongLinesLimit,0);
-
-  iWrapCol = 0;
+  DOCVIEW *view = &boundDoc->view;
+  view->tabWidth = lpfv->mask & FV_TABWIDTH ? lpfv->iTabWidth : iTabWidthG;
+  view->indentWidth = lpfv->mask & FV_TABWIDTH ? 0 : iIndentWidthG;
+  if (lpfv->mask & FV_INDENTWIDTH) view->indentWidth = lpfv->iIndentWidth;
+  view->spaces = lpfv->mask & FV_TABSASSPACES ? lpfv->bTabsAsSpaces : bTabsAsSpacesG;
+  view->tabIndents = lpfv->mask & FV_TABINDENTS ? lpfv->bTabIndents : bTabIndentsG;
+  view->wrap = lpfv->mask & FV_WORDWRAP ? lpfv->fWordWrap : fWordWrapG;
+  view->edge = lpfv->mask & FV_LONGLINESLIMIT ? lpfv->iLongLinesLimit : iLongLinesLimitG;
+  view->wrapColumn = 0;
+  SendMessage(hwnd,SCI_SETTABWIDTH,view->tabWidth,0);
+  SendMessage(hwnd,SCI_SETINDENT,view->indentWidth,0);
+  SendMessage(hwnd,SCI_SETUSETABS,!view->spaces,0);
+  SendMessage(hwnd,SCI_SETTABINDENTS,view->tabIndents,0);
+  int wrapMode = iWordWrapMode ? SC_WRAP_CHAR : SC_WRAP_WORD;
+  SendMessage(hwnd,SCI_SETWRAPMODE,view->wrap ? wrapMode : SC_WRAP_NONE,0);
+  SendMessage(hwnd,SCI_SETEDGECOLUMN,view->edge,0);
 
   return(TRUE);
 }

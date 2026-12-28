@@ -76,6 +76,10 @@ BEGIN
     POPUP "&File"
     BEGIN
         MENUITEM "&New\tCtrl+N",                IDM_FILE_NEW
+        MENUITEM "Close Tab",                   IDM_TAB_CLOSE
+        MENUITEM "Previous Tab",                IDM_TAB_PREVIOUS
+        MENUITEM "Next Tab",                    IDM_TAB_NEXT
+        MENUITEM "All Tabs",                    IDM_TAB_LIST
         MENUITEM "&Open...\tCtrl+O",            IDM_FILE_OPEN
         MENUITEM "Re&vert\tF5",                 IDM_FILE_REVERT
         MENUITEM "&Save\tCtrl+S",               IDM_FILE_SAVE
@@ -1700,6 +1704,12 @@ BEGIN
     IDS_WARNLOADBIGFILE     "Are you sure you want to open this large file?"
     IDS_ERR_DROP            "Only one file can be dropped at the same time!"
     IDS_ASK_SAVE            "Save changes to ""%s""?"
+    IDS_TARGET_OPEN         "This file is already open: %s"
+    IDS_DISK_CONFLICT       "The file changed or was removed: %s\nYes: overwrite or recreate. No: save as. Cancel: keep editing."
+    IDS_SYNC_FAILED         "File saved, but the editor could not synchronize. The document remains unsaved: %s"
+    IDS_DISK_UNKNOWN        "Cannot verify the saved file. Check the file before continuing: %s"
+    IDS_STOP_OWNER          "Stop the running task for %s and close?"
+    IDS_CONFIRM_REPLACE     "Replace the existing file?\n%s"
     IDS_ASK_REVERT          "Revert file to last saved state? Your changes will be lost!"
     IDS_ASK_RECODE          "Recoding requires reloading file from disk, unsaved changes will be lost!"
     IDS_ENCODING_GUESSED    " (guessed)"
@@ -2226,6 +2236,10 @@ BEGIN
     POPUP "文件(&F)"
     BEGIN
         MENUITEM "新建(&N)\tCtrl+N",                IDM_FILE_NEW
+        MENUITEM "关闭标签",                    IDM_TAB_CLOSE
+        MENUITEM "上一标签",                    IDM_TAB_PREVIOUS
+        MENUITEM "下一标签",                    IDM_TAB_NEXT
+        MENUITEM "全部标签",                    IDM_TAB_LIST
         MENUITEM "打开(&O)...\tCtrl+O",            IDM_FILE_OPEN
         MENUITEM "还原(&V)\tF5",                 IDM_FILE_REVERT
         MENUITEM "保存(&S)\tCtrl+S",               IDM_FILE_SAVE
@@ -3759,7 +3773,7 @@ BEGIN
     IDS_APPTITLE            "notepad2md"
     IDS_APPTITLE_ELEVATED   "%s (管理员)"
     IDS_APPTITLE_PASTEBOARD "notepad2md : 粘贴板"
-    IDS_UNTITLED            "无标题"
+    IDS_UNTITLED            "未命名"
     IDS_TITLEEXCERPT        """%s"""
     IDS_READONLY            "(只读)"
     IDS_DOCPOS              "行 %s : %s   列 %s   选择 %s"
@@ -3849,6 +3863,12 @@ BEGIN
     IDS_WARNLOADBIGFILE     "确定要打开这个大型文件吗？"
     IDS_ERR_DROP            "一次只能拖放一个文件！"
     IDS_ASK_SAVE            "是否将更改保存到 ""%s""？"
+    IDS_TARGET_OPEN         "文件已打开，不能覆盖：%s"
+    IDS_DISK_CONFLICT       "磁盘文件已更改或删除：%s\n选“是”覆盖或重建，选“否”另存为，选“取消”继续编辑。"
+    IDS_SYNC_FAILED         "文件已写入，但编辑区同步失败，仍标为未保存：%s"
+    IDS_DISK_UNKNOWN        "无法核实保存结果，请检查文件：%s"
+    IDS_STOP_OWNER          "停止 %s 的运行任务并关闭？"
+    IDS_CONFIRM_REPLACE     "是否替换已有文件？\n%s"
     IDS_ASK_REVERT          "是否将文件还原到上次保存的状态？您的更改将丢失！"
     IDS_ASK_RECODE          "重新编码需要从磁盘重新加载文件，未保存的更改将会丢失！"
     IDS_ENCODING_GUESSED    "（通过猜测）"
