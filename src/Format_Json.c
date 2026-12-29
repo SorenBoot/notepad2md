@@ -54,6 +54,7 @@ typedef struct {
   int iTokStart;    /* 当前 token 起点 */
   int iTokLen;
   int bEolBefore;   /* 本 token 之前是否跨过行尾 */
+  int strict, parent, key, keyLen;
 
 } JC;
 
@@ -71,14 +72,15 @@ static int jHexVal(int ch) {
 
 /* 数字字面形式校验：符号? ( 数字[.数字?] | .数字 ) (e[符号]数字)?
    另外放行 0x1F 十六进制（JSON5）*/
-static int jIsNumber(const char *p, int cb) {
+static int jIsNumber(const char *p, int cb, int strict) {
 
   int i = 0;
   int nDigit = 0;
 
-  if (i < cb && (p[i] == '-' || p[i] == '+')) i++;
+  if (i < cb && (p[i] == '-' || (!strict && p[i] == '+'))) i++;
 
-  if (i + 1 < cb && p[i] == '0' && (p[i + 1] == 'x' || p[i + 1] == 'X')) {
+  if (strict && i + 1 < cb && p[i] == '0' && Fmt_IsDigit(p[i + 1])) return 0;
+  if (!strict && i + 1 < cb && p[i] == '0' && (p[i + 1] == 'x' || p[i + 1] == 'X')) {
     i += 2;
     if (i >= cb) return 0;
     while (i < cb && jHexVal((unsigned char)p[i]) >= 0) i++;
@@ -86,9 +88,11 @@ static int jIsNumber(const char *p, int cb) {
   }
 
   while (i < cb && Fmt_IsDigit((unsigned char)p[i])) { i++; nDigit++; }
+  if (strict && !nDigit) return 0;
 
   if (i < cb && p[i] == '.') {
     i++;
+    if (strict && (i == cb || !Fmt_IsDigit(p[i]))) return 0;
     while (i < cb && Fmt_IsDigit((unsigned char)p[i])) { i++; nDigit++; }
   }
 
@@ -126,6 +130,21 @@ static int jScanString(JC *j) {
 
   while (i < j->cb) {
     char c = j->p[i];
+    if (j->strict && (unsigned char)c < 0x20) break;
+    if (j->strict && c == '\\') {
+      i++;
+      if (i == j->cb) break;
+      if (j->p[i] == 'u') {
+        int digits = 0;
+        i++;
+        while (digits < 4 && i < j->cb && jHexVal(j->p[i]) >= 0) { i++; digits++; }
+        if (digits < 4) break;
+        continue;
+      }
+      if (!j->p[i] || !strchr("\"\\/bfnrt", j->p[i])) break;
+      i++;
+      continue;
+    }
     if (c == '\\') {
       /* \" \\ \/ \b \f \n \r \t \uXXXX —— 一律按"跳过被转义的那个字符"处理，
          \u 后面的 4 个十六进制位本来就算 token 内容，不动它 */
@@ -170,8 +189,16 @@ static int jScanAtom(JC *j) {
   if (j->iTokLen == 0)
     return JT_BAD;
 
-  if (jIsNumber(j->p + i0, j->iTokLen) || jIsSpecial(j->p + i0, j->iTokLen))
+  if (jIsNumber(j->p + i0, j->iTokLen, j->strict) ||
+      (!j->strict && jIsSpecial(j->p + i0, j->iTokLen)))
     return JT_NUMBER;
+
+  if (j->strict) {
+    const char *word = j->p + i0;
+    if (j->iTokLen == 4 && (!memcmp(word,"true",4) || !memcmp(word,"null",4))) return JT_WORD;
+    if (j->iTokLen == 5 && !memcmp(word,"false",5)) return JT_WORD;
+    return JT_BAD;
+  }
 
   return JT_WORD;
 }
@@ -189,7 +216,7 @@ static int jScan(JC *j) {
       return JT_EOF;
     }
     ch = (unsigned char)j->p[j->i];
-    if (!Fmt_IsSpace(ch))
+    if (!Fmt_IsSpace(ch) || (j->strict && (ch == '\v' || ch == '\f')))
       break;
     if (ch == '\r' || ch == '\n')
       j->bEolBefore = 1;
@@ -207,9 +234,8 @@ static int jScan(JC *j) {
     case ']': j->i++; return JT_RBRACK;
     case ',': j->i++; return JT_COMMA;
     case ':': j->i++; return JT_COLON;
-    case '"':
-    case '\'':
-      return jScanString(j);
+    case '"': return jScanString(j);
+    case '\'': return j->strict ? JT_BAD : jScanString(j);
   }
 
   if (ch == '/' && j->i + 1 < j->cb) {
@@ -256,6 +282,13 @@ static int jNext(JC *j, FMTC *pC, int iDepth) {
   for (;;) {
 
     int t = jScan(j);
+
+    if (j->strict && (t == JT_BAD || t == JT_LINECOMMENT || t == JT_BLOCKCOMMENT)) {
+      int quoted = j->p[j->iTokStart] == '"';
+      Fmt_SetErr(pC, quoted && j->i == j->cb ? FMT_E_UNTERMINATED_STRING : FMT_E_UNEXPECTED_CHAR,
+                 quoted ? j->i : j->iTokStart);
+      return JT_BAD;
+    }
 
     if (t == JT_LINECOMMENT || t == JT_BLOCKCOMMENT) {
 
@@ -306,7 +339,7 @@ static int jObject(JC *j, FMTC *pC, int iDepth) {
 
   for (;;) {
 
-    if (t != JT_STRING && t != JT_WORD) {
+    if (t != JT_STRING && (j->strict || t != JT_WORD)) {
       Fmt_SetErr(pC, (t == JT_EOF) ? FMT_E_UNEXPECTED_EOF : FMT_E_EXPECTED_KEY,
                  j->iTokStart);
       return JT_BAD;
@@ -314,6 +347,8 @@ static int jObject(JC *j, FMTC *pC, int iDepth) {
 
     Fmt_Newline(pC);
     jPutToken(j, pC, iDepth + 1);              /* 键名 */
+    j->key = j->iTokStart;
+    j->keyLen = j->iTokLen;
 
     t = jNext(j, pC, iDepth + 1);
     if (t != JT_COLON) {
@@ -334,7 +369,7 @@ static int jObject(JC *j, FMTC *pC, int iDepth) {
       Fmt_Tok(pC, j->iTokStart, ",", 1);
       t = jNext(j, pC, iDepth + 1);
       /* JSONC / JSON5 的尾随逗号：逗号照留（token 不改），然后收尾 */
-      if (t == JT_RBRACE) {
+      if (t == JT_RBRACE && !j->strict) {
         Fmt_Newline(pC);
         Fmt_IndentTo(pC, iDepth);
         Fmt_Tok(pC, j->iTokStart, "}", 1);
@@ -395,7 +430,7 @@ static int jArray(JC *j, FMTC *pC, int iDepth) {
   int t;
   int bInline;
 
-  bInline = jArrayFitsOneLine(j, iDepth, pC->iIndent);
+  bInline = !j->strict && jArrayFitsOneLine(j, iDepth, pC->iIndent);
 
   Fmt_IndentTo(pC, iDepth);
   Fmt_Tok(pC, j->iTokStart, "[", 1);
@@ -440,7 +475,7 @@ static int jArray(JC *j, FMTC *pC, int iDepth) {
 
   for (;;) {
 
-    if (t == JT_RBRACK) {                      /* 尾随逗号 */
+    if (t == JT_RBRACK && !j->strict) {        /* 尾随逗号 */
       Fmt_Newline(pC);
       Fmt_IndentTo(pC, iDepth);
       Fmt_Tok(pC, j->iTokStart, "]", 1);
@@ -479,7 +514,7 @@ static int jArray(JC *j, FMTC *pC, int iDepth) {
 }
 
 /* 分派一个已经取好的 token 作为"值"。容器的 '{' / '[' 也由这里接住 */
-static int jValueWith(JC *j, FMTC *pC, int t, int iDepth) {
+static int jEmitValue(JC *j, FMTC *pC, int t, int iDepth) {
 
   if (iDepth > FMT_MAX_DEPTH) {
     Fmt_SetErr(pC, FMT_E_TOO_DEEP, j->iTokStart);
@@ -507,6 +542,44 @@ static int jValueWith(JC *j, FMTC *pC, int t, int iDepth) {
   }
 }
 
+static int jValueWith(JC *j, FMTC *pC, int token, int depth) {
+  FMTJSON *tree = pC->json;
+  if (!tree) return jEmitValue(j,pC,token,depth);
+  if (tree->count == tree->capacity) {
+    int capacity = tree->capacity ? 2 * tree->capacity : 64;
+    FMTJSONNODE *nodes = realloc(tree->nodes, (size_t)capacity * sizeof(*nodes));
+    if (!nodes) {
+      pC->bOom = 1;
+      return JT_BAD;
+    }
+    tree->nodes = nodes;
+    tree->capacity = capacity;
+  }
+  Fmt_IndentTo(pC,depth);
+  const int parent = j->parent;
+  const int slot = tree->count++;
+  FMTJSONNODE *node = &tree->nodes[slot];
+  *node = (FMTJSONNODE){ .parent = parent, .depth = depth, .keyLen = j->keyLen,
+    .source = j->keyLen ? j->key : j->iTokStart, .value = pC->cbOut, .start = pC->cbOut };
+  if (parent >= 0) node->index = tree->nodes[parent].children++;
+  if (j->keyLen) node->start -= j->keyLen + (pC->bMinify ? 1 : 2);
+  switch (token) {
+    case JT_LBRACE: node->type = JSON_OBJECT; break;
+    case JT_LBRACK: node->type = JSON_ARRAY; break;
+    case JT_STRING: node->type = JSON_STRING; break;
+    case JT_NUMBER: node->type = JSON_NUMBER; break;
+    case JT_WORD: node->type = j->p[j->iTokStart] == 'n' ? JSON_NULL : JSON_BOOL; break;
+  }
+  j->keyLen = 0;
+  j->parent = slot;
+  const int result = jEmitValue(j,pC,token,depth);
+  j->parent = parent;
+  tree->nodes[slot].end = pC->cbOut;
+  tree->nodes[slot].sourceEnd = j->i;
+  tree->nodes[slot].next = tree->count;
+  return result;
+}
+
 /* 值。自己取 token：注释会在这里被写出去，缩进也随之补齐 */
 static int jValue(JC *j, FMTC *pC, int iDepth) {
   return jValueWith(j, pC, jNext(j, pC, iDepth), iDepth);
@@ -521,9 +594,9 @@ FMT_BOOL FmtJson_Do(FMTC *pC, int iFlags, FMTERR *pErr) {
   JC j;
   int t;
 
-  (void)iFlags;
-
   memset(&j, 0, sizeof(JC));
+  j.strict = iFlags & FMT_F_STRICT;
+  j.parent = -1;
   j.p  = pC->pIn;
   j.cb = pC->cbIn;
   j.i  = 0;
@@ -546,7 +619,7 @@ FMT_BOOL FmtJson_Do(FMTC *pC, int iFlags, FMTERR *pErr) {
 
     /* JSON Lines：换行之后紧跟的容器开头视为下一条记录。
        只认容器开头，是为了不把真正的多余内容当成第二行吞掉 */
-    if (!((t == JT_LBRACE || t == JT_LBRACK) && j.bEolBefore)) {
+    if (j.strict || !((t == JT_LBRACE || t == JT_LBRACK) && j.bEolBefore)) {
       Fmt_SetErr(pC, FMT_E_TRAILING_DATA, j.iTokStart);
       return 0;
     }

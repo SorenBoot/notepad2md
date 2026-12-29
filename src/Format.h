@@ -80,6 +80,24 @@ typedef struct {
   int iCode;   /* FMT_E_* */
 } FMTERR;
 
+enum { JSON_STRING, JSON_NUMBER, JSON_BOOL, JSON_NULL, JSON_OBJECT, JSON_ARRAY };
+#define FMT_INDENT_TAB (-1)
+
+typedef struct {
+  int parent, index, depth, children, next;
+  int source, sourceEnd;
+  int start, keyLen, value, end;
+  int type;
+} FMTJSONNODE;
+
+typedef struct {
+  FMTJSONNODE *nodes;
+  int count, capacity;
+} FMTJSON;
+
+FMT_BOOL Fmt_JsonStrict(const char *input, int length, const FMTSTYLE *style,
+                        int compact, FMTRESULT *output, FMTJSON *tree, FMTERR *error);
+
 /*---------------------------------------------------------------------------
   文档类型
 ---------------------------------------------------------------------------*/

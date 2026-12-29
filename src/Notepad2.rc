@@ -355,6 +355,16 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Co&ntinue Lists on Enter",    IDM_MD_LISTCONTINUE
     END
+    POPUP "&Tools"
+    BEGIN
+        MENUITEM "&JSON Tool...", IDM_JSON_TOOL
+        MENUITEM SEPARATOR
+        MENUITEM "Text &Comparison...", IDM_TOOL_DIFF
+        MENUITEM "&Regex Tester...", IDM_TOOL_REGEX
+        MENUITEM "CSV / TSV &Preview...", IDM_TOOL_CSV
+        MENUITEM SEPARATOR
+        MENUITEM "&Find Command...\tCtrl+Alt+P", IDM_TOOL_COMMANDS
+    END
     POPUP "&View"
     BEGIN
         MENUITEM "&Syntax Scheme...\tF12",      IDM_VIEW_SCHEME
@@ -564,6 +574,7 @@ BEGIN
     "O",            IDM_EDIT_SENTENCECASE,  VIRTKEY, CONTROL, ALT, NOINVERT
     "O",            CMD_RELOADOEM,          VIRTKEY, SHIFT, CONTROL,
                                                     NOINVERT
+    "P",            IDM_TOOL_COMMANDS,      VIRTKEY, CONTROL, ALT, NOINVERT
     "P",            IDM_FILE_PRINT,         VIRTKEY, CONTROL, NOINVERT
     "P",            IDM_EDIT_COMPRESSWS,    VIRTKEY, ALT, NOINVERT
     "P",            CMD_DEFAULTWINPOS,      VIRTKEY, SHIFT, CONTROL,
@@ -923,6 +934,158 @@ BEGIN
     AUTOCHECKBOX    "Switch to the existing &tab if the file is already open",IDC_LOCATE_TAB,15,117,218,11
     DEFPUSHBUTTON   "OK",IDOK,133,144,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,189,144,50,14
+END
+
+IDD_JSON_TOOL DIALOGEX 0, 0, 690, 430
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+EXSTYLE WS_EX_APPWINDOW | WS_EX_CONTROLPARENT
+CAPTION "JSON Tool - notepad2md"
+FONT 9, "Segoe UI"
+BEGIN
+END
+
+IDD_JSON_NODE DIALOGEX 0, 0, 310, 190
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Add Node"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Key",IDC_STATIC,9,9,45,12
+    EDITTEXT IDJ_KEY,57,7,244,15,ES_AUTOHSCROLL
+    LTEXT "Type",IDC_STATIC,9,34,45,12
+    COMBOBOX IDJ_TYPE,57,31,244,100,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Value",IDC_STATIC,9,59,45,12
+    CONTROL "",IDJ_VALUE,"Scintilla",WS_TABSTOP | WS_BORDER,57,56,244,99
+    DEFPUSHBUTTON "Add",IDOK,189,165,53,16
+    PUSHBUTTON "Cancel",IDCANCEL,248,165,53,16
+END
+
+IDD_JSON_FIND DIALOGEX 0, 0, 290, 67
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Find Key or Value"
+FONT 9, "Segoe UI"
+BEGIN
+    EDITTEXT IDJ_VALUE,8,8,274,16,ES_AUTOHSCROLL
+    DEFPUSHBUTTON "Find Next",IDOK,169,40,54,17
+    PUSHBUTTON "Cancel",IDCANCEL,229,40,53,17
+END
+
+IDD_TOOL_DIFF DIALOGEX 0, 0, 690, 430
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+EXSTYLE WS_EX_APPWINDOW | WS_EX_CONTROLPARENT
+CAPTION "Text Comparison - notepad2md"
+FONT 9, "Segoe UI"
+BEGIN
+END
+
+IDD_TOOL_REGEX DIALOGEX 0, 0, 690, 430
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+EXSTYLE WS_EX_APPWINDOW | WS_EX_CONTROLPARENT
+CAPTION "Regex Tester - notepad2md"
+FONT 9, "Segoe UI"
+BEGIN
+END
+
+IDD_TOOL_CSV DIALOGEX 0, 0, 690, 430
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+EXSTYLE WS_EX_APPWINDOW | WS_EX_CONTROLPARENT
+CAPTION "CSV / TSV Preview - notepad2md"
+FONT 9, "Segoe UI"
+BEGIN
+END
+
+IDD_TOOL_COMMANDS DIALOGEX 0, 0, 440, 280
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_CLIPCHILDREN
+EXSTYLE WS_EX_CONTROLPARENT
+CAPTION "Find Command"
+FONT 9, "Segoe UI"
+BEGIN
+END
+
+STRINGTABLE
+BEGIN
+    IDU_LOAD_LEFT "Import document / selection"
+    IDU_LOAD_RIGHT "Load"
+    IDU_PASTE "Read clipboard"
+    IDU_RUN "Compare"
+    IDU_PREVIOUS "Previous"
+    IDU_NEXT "Next"
+    IDU_CASE "Match case"
+    IDU_APPLY "Apply to source..."
+    IDU_COPY "Copy"
+    IDU_HEADER "First row is header"
+    IDU_EXECUTE "Run"
+    IDS_TOOL_CURRENT "Current document / selection"
+    IDS_TOOL_PREVIEW "Preview"
+    IDS_TOOL_INPUT "Input"
+    IDS_TOOL_RESULT "Replacement preview"
+    IDS_TOOL_SOURCE "CSV / TSV source"
+    IDS_TOOL_REPLACEMENT "Replacement"
+    IDS_TOOL_ALL_COLUMNS "All columns"
+    IDS_TOOL_AUTO "Auto delimiter"
+    IDS_TOOL_COLUMN "Column %d"
+    IDS_TOOL_DIFF_COUNT "%d difference(s) | %d / %d"
+    IDS_TOOL_SAME "The texts are identical."
+    IDS_TOOL_CHANGED "Input changed. Compare again."
+    IDS_TOOL_COMPLEX "Too many differences for interactive comparison. Select a smaller range."
+    IDS_TOOL_MATCH_COUNT "%d match(es) | %s"
+    IDS_TOOL_PATTERN_ERROR "Invalid expression: %s"
+    IDS_TOOL_PATTERN_EMPTY "Enter an expression."
+    IDS_TOOL_REGEX_HINT "Basic regex, as in Find. Groups: (). Replacement: \\1 to \\9, \\n, \\t."
+    IDS_TOOL_TOO_MANY "Too many matches or too much output. Select a smaller range; Apply is disabled."
+    IDS_TOOL_CSV_ERROR "Invalid CSV: check quoting and the selected delimiter."
+    IDS_TOOL_CSV_COUNT "%d row(s), %d column(s) | Read-only table"
+    IDS_TOOL_SELECT_ROWS "Select the rows to copy; choose a column or All columns."
+    IDS_TOOL_COPIED "Copied"
+    IDS_TOOL_CLIPBOARD "Clipboard text is not available."
+    IDS_TOOL_STALE "The source tab was closed, changed, or made read-only. Import it again."
+    IDS_TOOL_APPLY "Replace the originally imported document or selection with this preview? You will still need to save the file."
+    IDS_TOOL_APPLIED "Applied to the source. Save the document separately."
+    IDS_TOOL_DISCARD "Close this tool and discard the edited input?"
+    IDS_TOOL_TOO_BIG "Import a continuous selection of up to 16 MiB."
+    IDS_TOOL_COMMAND "Command"
+    IDS_TOOL_SHORTCUT "Shortcut"
+    IDS_TOOL_COMMAND_COUNT "%d available command(s)"
+    IDS_TOOL_NO_COMMAND "No available command matches."
+    IDS_TOOL_LINE_COLUMN "Line:Column"
+    IDS_TOOL_MATCH "Match and capture groups"
+    IDS_TOOL_NOMEM "Not enough memory. The source document was not changed."
+    IDS_TOOL_REPLACE "Replace the edited input in this tool?"
+END
+
+IDR_JSON_MENU MENU
+BEGIN
+    POPUP "Import"
+    BEGIN
+        MENUITEM "Current document / selection",IDJ_SELECTION
+        MENUITEM "Entire current document",IDJ_DOCUMENT
+        MENUITEM "File...",IDJ_OPEN
+        MENUITEM "Clipboard",IDJ_CLIPBOARD
+    END
+    POPUP "Export"
+    BEGIN
+        MENUITEM "Apply to source document / selection...",IDJ_APPLY
+        MENUITEM "Save left source as UTF-8...",IDJ_SAVE
+        MENUITEM "Copy left source",IDJ_COPY
+    END
+    POPUP "Nodes"
+    BEGIN
+        MENUITEM "Edit value / type...\tEnter",IDJ_EDIT
+        MENUITEM "Rename key...\tF2",IDJ_RENAME
+        MENUITEM "Add child / sibling...\tInsert",IDJ_ADD
+        MENUITEM "Delete node\tDelete",IDJ_DELETE
+        MENUITEM SEPARATOR
+        MENUITEM "Duplicate node",IDJ_DUPLICATE
+        MENUITEM "Move up\tAlt+Up",IDJ_UP
+        MENUITEM "Move down\tAlt+Down",IDJ_DOWN
+        MENUITEM "Copy node as formatted JSON",IDJ_COPY_NODE
+        MENUITEM "Copy node as compact JSON",IDJ_COPY_COMPACT
+        MENUITEM "Copy full path",IDJ_COPY_PATH
+        MENUITEM SEPARATOR
+        MENUITEM "Find key or value...\tCtrl+F",IDJ_FIND
+        MENUITEM "Find next\tF3",IDJ_NEXT
+        MENUITEM "Expand all",IDJ_EXPAND
+        MENUITEM "Collapse all",IDJ_COLLAPSE
+    END
 END
 
 IDD_CHANGENOTIFY DIALOGEX 0, 0, 184, 65
@@ -2127,6 +2290,58 @@ BEGIN
     IDS_FMT_ERR_SYNTAX      "Syntax error."
     IDS_FMT_OK              "No syntax errors were found."
     IDS_FMT_BIGFILE_CONFIRM "The document is large. Continue formatting?"
+    IDJ_FORMAT "Format"
+    IDJ_PACK "Minify"
+    IDJ_VALIDATE "Validate"
+    IDJ_IMPORT "Import"
+    IDJ_EXPORT "Export"
+    IDJ_CLEAR "Clear"
+    IDJ_UNDO "Undo"
+    IDJ_REDO "Redo"
+    IDJ_SOURCE "JSON Source"
+    IDJ_COPY "Copy"
+    IDJ_PARSE "Parse >"
+    IDJ_WRITE "< Write"
+    IDJ_TREE "Tree Editor"
+    IDJ_CODE "Formatted Source"
+    IDJ_ADD "+ Add"
+    IDJ_DELETE "Delete"
+    IDJ_MORE "More"
+    IDS_JSON_INDENT "Indent"
+    IDS_JSON_TWO "2 spaces"
+    IDS_JSON_FOUR "4 spaces"
+    IDS_JSON_KEY "Key"
+    IDS_JSON_VALUE "Value"
+    IDS_JSON_STRING "string"
+    IDS_JSON_NUMBER "number"
+    IDS_JSON_BOOL "boolean"
+    IDS_JSON_NULL "null"
+    IDS_JSON_OBJECT "object"
+    IDS_JSON_ARRAY "array"
+    IDS_JSON_SYNC "Both sides synchronized"
+    IDS_JSON_LEFT "Source changed; parse to update right"
+    IDS_JSON_RIGHT "Right changed; write back to source"
+    IDS_JSON_BOTH "Both sides changed"
+    IDS_JSON_REPARSE "Replace the unsynchronized changes on the right with the left source?"
+    IDS_JSON_OVERWRITE "The left source has changed. Replace it with the right side?"
+    IDS_JSON_DISCARD "Close the JSON tool and discard changes that have not been applied or exported?"
+    IDS_JSON_CLEAR "Clear both sides? You can undo this action."
+    IDS_JSON_REPLACE "Replace the left source? Unsynchronized changes will remain on the right."
+    IDS_JSON_APPLY "Apply the left source to the original document / selection? This changes the editor only; save the document separately."
+    IDS_JSON_TARGET "The original document was closed, changed, or made read-only. Import it again before applying."
+    IDS_JSON_SIZE "%d lines | %d bytes | UTF-8"
+    IDS_JSON_ERROR "%s - line %d, column %d"
+    IDS_JSON_INVALID "The value does not match the selected JSON type."
+    IDS_JSON_ENCODING "The text cannot be converted without losing characters."
+    IDS_JSON_EMPTY "No JSON data. Import a document, file, or clipboard, then parse."
+    IDS_JSON_NOTFOUND "No matching key or value."
+    IDS_JSON_COPIED "Copied"
+    IDS_JSON_SAVED "Exported left source"
+    IDS_JSON_VALID "Valid JSON"
+    IDS_JSON_PENDING "Source not checked"
+    IDS_JSON_CLIP "The clipboard has no text."
+    IDS_JSON_RANGE "Use one continuous selection."
+    IDS_JSON_IO "The file could not be read."
     IDS_UPDATE_AVAILABLE    "An update is available.\n\nCurrent version: %s\nNew version: %s\n\n%s\n\nOpen the download page?"
     IDS_UPDATE_LATEST       "You are running the latest version, %s."
     IDS_UPDATE_FAILED       "Could not reach GitHub.\n\nCheck your network connection and try again."
@@ -2530,6 +2745,16 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "列表自动续写(&N)",               IDM_MD_LISTCONTINUE
     END
+    POPUP "工具(&T)"
+    BEGIN
+        MENUITEM "JSON 工具(&J)...", IDM_JSON_TOOL
+        MENUITEM SEPARATOR
+        MENUITEM "文本对比(&D)...", IDM_TOOL_DIFF
+        MENUITEM "正则调试(&R)...", IDM_TOOL_REGEX
+        MENUITEM "CSV / TSV 表格预览(&C)...", IDM_TOOL_CSV
+        MENUITEM SEPARATOR
+        MENUITEM "搜索命令(&P)...\tCtrl+Alt+P", IDM_TOOL_COMMANDS
+    END
     POPUP "查看(&V)"
     BEGIN
         MENUITEM "语法方案(&S)...\tF12",      IDM_VIEW_SCHEME
@@ -2739,6 +2964,7 @@ BEGIN
     "O",            IDM_EDIT_SENTENCECASE,  VIRTKEY, CONTROL, ALT, NOINVERT
     "O",            CMD_RELOADOEM,          VIRTKEY, SHIFT, CONTROL,
                                                     NOINVERT
+    "P",            IDM_TOOL_COMMANDS,      VIRTKEY, CONTROL, ALT, NOINVERT
     "P",            IDM_FILE_PRINT,         VIRTKEY, CONTROL, NOINVERT
     "P",            IDM_EDIT_COMPRESSWS,    VIRTKEY, ALT, NOINVERT
     "P",            CMD_DEFAULTWINPOS,      VIRTKEY, SHIFT, CONTROL,
@@ -3098,6 +3324,158 @@ BEGIN
     AUTOCHECKBOX    "文件已打开时，切换到原标签(&T)",IDC_LOCATE_TAB,15,117,218,11
     DEFPUSHBUTTON   "确定",IDOK,133,144,50,14
     PUSHBUTTON      "取消",IDCANCEL,189,144,50,14
+END
+
+IDD_JSON_TOOL DIALOGEX 0, 0, 690, 430
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+EXSTYLE WS_EX_APPWINDOW | WS_EX_CONTROLPARENT
+CAPTION "JSON 工具 - notepad2md"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+END
+
+IDD_JSON_NODE DIALOGEX 0, 0, 310, 190
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "添加节点"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+    LTEXT "键名",IDC_STATIC,9,9,45,12
+    EDITTEXT IDJ_KEY,57,7,244,15,ES_AUTOHSCROLL
+    LTEXT "类型",IDC_STATIC,9,34,45,12
+    COMBOBOX IDJ_TYPE,57,31,244,100,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "值",IDC_STATIC,9,59,45,12
+    CONTROL "",IDJ_VALUE,"Scintilla",WS_TABSTOP | WS_BORDER,57,56,244,99
+    DEFPUSHBUTTON "添加",IDOK,189,165,53,16
+    PUSHBUTTON "取消",IDCANCEL,248,165,53,16
+END
+
+IDD_JSON_FIND DIALOGEX 0, 0, 290, 67
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "搜索键名或值"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+    EDITTEXT IDJ_VALUE,8,8,274,16,ES_AUTOHSCROLL
+    DEFPUSHBUTTON "查找下一个",IDOK,169,40,54,17
+    PUSHBUTTON "取消",IDCANCEL,229,40,53,17
+END
+
+IDD_TOOL_DIFF DIALOGEX 0, 0, 690, 430
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+EXSTYLE WS_EX_APPWINDOW | WS_EX_CONTROLPARENT
+CAPTION "文本对比 - notepad2md"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+END
+
+IDD_TOOL_REGEX DIALOGEX 0, 0, 690, 430
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+EXSTYLE WS_EX_APPWINDOW | WS_EX_CONTROLPARENT
+CAPTION "正则调试 - notepad2md"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+END
+
+IDD_TOOL_CSV DIALOGEX 0, 0, 690, 430
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX | WS_CLIPCHILDREN
+EXSTYLE WS_EX_APPWINDOW | WS_EX_CONTROLPARENT
+CAPTION "CSV / TSV 表格预览 - notepad2md"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+END
+
+IDD_TOOL_COMMANDS DIALOGEX 0, 0, 440, 280
+STYLE DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_CLIPCHILDREN
+EXSTYLE WS_EX_CONTROLPARENT
+CAPTION "搜索命令"
+FONT 9, "Microsoft YaHei UI"
+BEGIN
+END
+
+STRINGTABLE
+BEGIN
+    IDU_LOAD_LEFT "导入文档/选区"
+    IDU_LOAD_RIGHT "载入"
+    IDU_PASTE "读取剪贴板"
+    IDU_RUN "对比"
+    IDU_PREVIOUS "上一处"
+    IDU_NEXT "下一处"
+    IDU_CASE "区分大小写"
+    IDU_APPLY "应用到来源..."
+    IDU_COPY "复制"
+    IDU_HEADER "首行为表头"
+    IDU_EXECUTE "执行"
+    IDS_TOOL_CURRENT "当前文档/选区"
+    IDS_TOOL_PREVIEW "预览"
+    IDS_TOOL_INPUT "测试原文"
+    IDS_TOOL_RESULT "替换预览"
+    IDS_TOOL_SOURCE "CSV / TSV 原文"
+    IDS_TOOL_REPLACEMENT "替换为"
+    IDS_TOOL_ALL_COLUMNS "所有列"
+    IDS_TOOL_AUTO "自动分隔符"
+    IDS_TOOL_COLUMN "第 %d 列"
+    IDS_TOOL_DIFF_COUNT "%d 处差异 | 第 %d / %d 处"
+    IDS_TOOL_SAME "两侧内容相同"
+    IDS_TOOL_CHANGED "内容已修改，请重新对比"
+    IDS_TOOL_COMPLEX "差异过多，请选择较小的文本范围后对比。"
+    IDS_TOOL_MATCH_COUNT "%d 处匹配 | %s"
+    IDS_TOOL_PATTERN_ERROR "表达式有误：%s"
+    IDS_TOOL_PATTERN_EMPTY "请输入正则表达式"
+    IDS_TOOL_REGEX_HINT "沿用查找的基础正则，() 捕获组；替换支持 \\1～\\9、\\n、\\t。"
+    IDS_TOOL_TOO_MANY "匹配或输出过多，请缩小文本范围；当前不能应用。"
+    IDS_TOOL_CSV_ERROR "CSV 无效，请检查引号及分隔符。"
+    IDS_TOOL_CSV_COUNT "%d 行，%d 列 | 表格只读"
+    IDS_TOOL_SELECT_ROWS "请选择要复制的行，并选择某一列或所有列。"
+    IDS_TOOL_COPIED "已复制"
+    IDS_TOOL_CLIPBOARD "剪贴板中没有可读取的文本。"
+    IDS_TOOL_STALE "来源标签已关闭、改动或变为只读，请重新导入。"
+    IDS_TOOL_APPLY "用当前替换预览更新最初导入的文档或选区？应用后仍需自行保存文件。"
+    IDS_TOOL_APPLIED "已应用到来源文档，保存文件仍需另行操作"
+    IDS_TOOL_DISCARD "关闭工具并放弃已编辑的输入？"
+    IDS_TOOL_TOO_BIG "请导入不超过 16 MiB 的连续文本选区。"
+    IDS_TOOL_COMMAND "命令"
+    IDS_TOOL_SHORTCUT "快捷键"
+    IDS_TOOL_COMMAND_COUNT "%d 条可用命令"
+    IDS_TOOL_NO_COMMAND "没有匹配的可用命令"
+    IDS_TOOL_LINE_COLUMN "行:列"
+    IDS_TOOL_MATCH "匹配与捕获组"
+    IDS_TOOL_NOMEM "内存不足，来源文档未改动。"
+    IDS_TOOL_REPLACE "替换工具中已经编辑过的输入？"
+END
+
+IDR_JSON_MENU MENU
+BEGIN
+    POPUP "导入"
+    BEGIN
+        MENUITEM "当前文档或选区",IDJ_SELECTION
+        MENUITEM "整个当前文档",IDJ_DOCUMENT
+        MENUITEM "文件...",IDJ_OPEN
+        MENUITEM "剪贴板",IDJ_CLIPBOARD
+    END
+    POPUP "导出"
+    BEGIN
+        MENUITEM "应用到来源文档或选区...",IDJ_APPLY
+        MENUITEM "左侧原文另存为 UTF-8...",IDJ_SAVE
+        MENUITEM "复制左侧原文",IDJ_COPY
+    END
+    POPUP "节点"
+    BEGIN
+        MENUITEM "编辑值或类型...\tEnter",IDJ_EDIT
+        MENUITEM "修改键名...\tF2",IDJ_RENAME
+        MENUITEM "添加子节点或同级节点...\tInsert",IDJ_ADD
+        MENUITEM "删除节点\tDelete",IDJ_DELETE
+        MENUITEM SEPARATOR
+        MENUITEM "复制节点",IDJ_DUPLICATE
+        MENUITEM "上移\tAlt+Up",IDJ_UP
+        MENUITEM "下移\tAlt+Down",IDJ_DOWN
+        MENUITEM "复制节点为格式化 JSON",IDJ_COPY_NODE
+        MENUITEM "复制节点为压缩 JSON",IDJ_COPY_COMPACT
+        MENUITEM "复制完整路径",IDJ_COPY_PATH
+        MENUITEM SEPARATOR
+        MENUITEM "搜索键名或值...\tCtrl+F",IDJ_FIND
+        MENUITEM "查找下一个\tF3",IDJ_NEXT
+        MENUITEM "全部展开",IDJ_EXPAND
+        MENUITEM "全部折叠",IDJ_COLLAPSE
+    END
 END
 
 IDD_CHANGENOTIFY DIALOGEX 0, 0, 184, 65
@@ -4304,6 +4682,58 @@ BEGIN
     IDS_FMT_ERR_SYNTAX      "语法错误。"
     IDS_FMT_OK              "未发现语法错误。"
     IDS_FMT_BIGFILE_CONFIRM "文档较大，确定要格式化吗？"
+    IDJ_FORMAT "格式化"
+    IDJ_PACK "压缩"
+    IDJ_VALIDATE "验证"
+    IDJ_IMPORT "导入"
+    IDJ_EXPORT "导出"
+    IDJ_CLEAR "清空"
+    IDJ_UNDO "撤销"
+    IDJ_REDO "重做"
+    IDJ_SOURCE "JSON 原文"
+    IDJ_COPY "复制"
+    IDJ_PARSE "解析 →"
+    IDJ_WRITE "← 写回"
+    IDJ_TREE "树形编辑"
+    IDJ_CODE "格式化源码"
+    IDJ_ADD "+ 添加"
+    IDJ_DELETE "删除"
+    IDJ_MORE "更多"
+    IDS_JSON_INDENT "缩进"
+    IDS_JSON_TWO "2 空格"
+    IDS_JSON_FOUR "4 空格"
+    IDS_JSON_KEY "键名"
+    IDS_JSON_VALUE "值"
+    IDS_JSON_STRING "字符串"
+    IDS_JSON_NUMBER "数字"
+    IDS_JSON_BOOL "布尔"
+    IDS_JSON_NULL "null"
+    IDS_JSON_OBJECT "对象"
+    IDS_JSON_ARRAY "数组"
+    IDS_JSON_SYNC "两侧已同步"
+    IDS_JSON_LEFT "原文已修改，待解析"
+    IDS_JSON_RIGHT "右侧已修改，待写回"
+    IDS_JSON_BOTH "两侧均已修改"
+    IDS_JSON_REPARSE "右侧有未同步的修改。用左侧原文替换右侧？"
+    IDS_JSON_OVERWRITE "左侧原文已修改。用右侧内容替换左侧？"
+    IDS_JSON_DISCARD "关闭 JSON 工具，放弃尚未应用或导出的修改？"
+    IDS_JSON_CLEAR "清空两侧内容？此操作可以撤销。"
+    IDS_JSON_REPLACE "替换左侧原文？右侧未同步的修改会保留。"
+    IDS_JSON_APPLY "将左侧原文应用到最初导入的文档或选区？此操作只改编辑器，保存文件仍需另行操作。"
+    IDS_JSON_TARGET "来源文档已关闭、修改或变为只读。请重新导入后再应用。"
+    IDS_JSON_SIZE "%d 行 | %d 字节 | UTF-8"
+    IDS_JSON_ERROR "%s：第 %d 行，第 %d 列"
+    IDS_JSON_INVALID "输入的值与所选 JSON 类型不符。"
+    IDS_JSON_ENCODING "文字无法无损转换到目标编码。"
+    IDS_JSON_EMPTY "尚无 JSON 数据。可导入文档、文件或剪贴板，再解析。"
+    IDS_JSON_NOTFOUND "未找到匹配的键名或值。"
+    IDS_JSON_COPIED "已复制"
+    IDS_JSON_SAVED "已导出左侧原文"
+    IDS_JSON_VALID "JSON 有效"
+    IDS_JSON_PENDING "原文待验证"
+    IDS_JSON_CLIP "剪贴板中没有文字。"
+    IDS_JSON_RANGE "请使用单个连续选区。"
+    IDS_JSON_IO "无法读取文件。"
     IDS_UPDATE_AVAILABLE    "发现新版本。\n\n当前版本：%s\n最新版本：%s\n\n%s\n\n是否打开下载页面？"
     IDS_UPDATE_LATEST       "已是最新版本 %s。"
     IDS_UPDATE_FAILED       "无法连接 GitHub。\n\n请检查网络连接后重试。"

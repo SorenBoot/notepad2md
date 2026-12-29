@@ -40,6 +40,8 @@
 #include "Outline.h"
 #include "LoadGuard.h"
 #include "FormatCmd.h"
+#include "JsonTool.h"
+#include "Tools.h"
 #include "RunCmd.h"
 #include "Update.h"
 #include "TextCmd.h"
@@ -459,6 +461,8 @@ int WINAPI WinMain(HINSTANCE hInstance,HINSTANCE hPrevInst,LPSTR lpCmdLine,int n
 
   while (GetMessage(&msg,NULL,0,0))
   {
+    if (ToolsMessage(&msg)) continue;
+    if (JsonToolMessage(&msg)) continue;
     if (IsWindow(hDlgFindReplace) && (msg.hwnd == hDlgFindReplace || IsChild(hDlgFindReplace,msg.hwnd)))
       if (TranslateAccelerator(hDlgFindReplace,hAccFindReplace,&msg) || IsDialogMessage(hDlgFindReplace,&msg))
         continue;
@@ -904,6 +908,8 @@ static BOOL ConfirmClose(DOCSTATE *doc)
 
 static BOOL ConfirmWindow(void)
 {
+  if (!JsonToolClose()) return FALSE;
+  if (!ToolsClose()) return FALSE;
   docBusy = TRUE;
   size_t count = 0;
   for (DOCSTATE *doc = firstDoc; doc; doc = doc->next) ++count;
@@ -4247,6 +4253,17 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
       EndWaitCursor();
       break;
 
+
+    case IDM_JSON_TOOL:
+      JsonToolShow(hwnd,hwndEdit);
+      break;
+
+    case IDM_TOOL_DIFF:
+    case IDM_TOOL_REGEX:
+    case IDM_TOOL_CSV:
+    case IDM_TOOL_COMMANDS:
+      ToolsShow(hwnd,hwndEdit,LOWORD(wParam));
+      break;
 
     case IDM_FORMAT_DOC:
     case IDM_FORMAT_MINIFY:

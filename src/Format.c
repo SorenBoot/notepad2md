@@ -144,7 +144,7 @@ void Fmt_IndentTo(FMTC *pC, int iDepth) {
 
   while (pC->iLineIndent < n) {
     int iNext = pC->iLineIndent + 1;   /* Fmt_PutC 会把计数清 0，先算好 */
-    Fmt_PutC(pC, ' ');
+    Fmt_PutC(pC, (pC->iFlags & FMT_F_TABS) ? '\t' : ' ');
     pC->iLineIndent = iNext;
   }
 
@@ -357,7 +357,7 @@ static void Fmt_InitCtx(FMTC *pC, const char *pIn, int cbIn,
 
 static FMT_BOOL Fmt_Run(int iKind, const char *pIn, int cbIn,
                         const FMTSTYLE *pStyle, int iFlags,
-                        FMTRESULT *pOut, FMTMAP *pMap, FMTERR *pErr) {
+                        FMTRESULT *pOut, FMTMAP *pMap, FMTERR *pErr, FMTJSON *json) {
 
   FMTC C;
   FMT_BOOL bOk = 0;
@@ -391,6 +391,8 @@ static FMT_BOOL Fmt_Run(int iKind, const char *pIn, int cbIn,
   }
 
   Fmt_InitCtx(&C, pIn, cbIn, pStyle, iFlags, pMap);
+  C.json = json;
+  if (iFlags & FMT_F_TABS) C.iIndent = 1;
 
   switch (iKind) {
     case FMT_KIND_JSON: bOk = FmtJson_Do(&C, iFlags, pErr); break;
@@ -460,12 +462,26 @@ static FMT_BOOL Fmt_Run(int iKind, const char *pIn, int cbIn,
 
 FMT_BOOL Fmt_Format(int iKind, const char *pIn, int cbIn, const FMTSTYLE *pStyle,
                     FMTRESULT *pOut, FMTMAP *pMap, FMTERR *pErr) {
-  return Fmt_Run(iKind, pIn, cbIn, pStyle, 0, pOut, pMap, pErr);
+  return Fmt_Run(iKind, pIn, cbIn, pStyle, 0, pOut, pMap, pErr, NULL);
 }
 
 FMT_BOOL Fmt_Minify(int iKind, const char *pIn, int cbIn, const FMTSTYLE *pStyle,
                     FMTRESULT *pOut, FMTMAP *pMap, FMTERR *pErr) {
-  return Fmt_Run(iKind, pIn, cbIn, pStyle, FMT_F_MINIFY, pOut, pMap, pErr);
+  return Fmt_Run(iKind, pIn, cbIn, pStyle, FMT_F_MINIFY, pOut, pMap, pErr, NULL);
+}
+
+FMT_BOOL Fmt_JsonStrict(const char *input, int length, const FMTSTYLE *style,
+                        int compact, FMTRESULT *output, FMTJSON *tree, FMTERR *error) {
+  int flags = FMT_F_STRICT;
+  if (compact) flags |= FMT_F_MINIFY;
+  if (style->iIndent == FMT_INDENT_TAB) flags |= FMT_F_TABS;
+  if (tree) *tree = (FMTJSON){0};
+  if (Fmt_Run(FMT_KIND_JSON, input, length, style, flags, output, NULL, error, tree)) return 1;
+  if (tree) {
+    free(tree->nodes);
+    *tree = (FMTJSON){0};
+  }
+  return 0;
 }
 
 FMT_BOOL Fmt_Validate(int iKind, const char *pIn, int cbIn, FMTERR *pErr) {

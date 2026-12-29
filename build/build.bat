@@ -46,7 +46,7 @@ for %%F in (Notepad2 DocTabs TabBar Edit Dialogs Styles Dlapi Helpers) do (
 )
 
 echo [2/4] 编译 Markdown / 大纲 / 运行命令 / 格式化模块 ...
-for %%F in (Markdown Preview Outline RunCmd Format Format_Json Format_Xml Format_Sql Format_Ini Format_Log FormatCmd UpdateCheck Update TextTools CodecTools Encoding MdTools TextCmd StatusInfo MdCmd LoadGuard) do (
+for %%F in (Markdown Preview Outline RunCmd Format Format_Json Format_Xml Format_Sql Format_Ini Format_Log FormatCmd JsonTool UpdateCheck Update TextTools CodecTools Encoding MdTools TextCmd StatusInfo MdCmd LoadGuard) do (
     gcc %DEF% %INC% %OPT% -c ..\src\%%F.c -o obj\%%F.o || goto :err
     set OBJS=!OBJS! obj\%%F.o
 )
@@ -55,6 +55,8 @@ echo [3/4] 编译 Scintilla ...
 REM 注意：Notepad2.c 是 C，Print.cpp 是 C++
 g++ %DEF% %INC% %OPT% -c ..\src\Print.cpp -o obj\Print.o || goto :err
 set OBJS=!OBJS! obj\Print.o
+g++ %DEF% %INC% %OPT% -c ..\src\Tools.cpp -o obj\Tools.o || goto :err
+set OBJS=!OBJS! obj\Tools.o
 
 for %%F in (
     AutoComplete CallTip Catalogue CellBuffer CharClassify ContractionState

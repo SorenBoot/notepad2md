@@ -20,6 +20,8 @@
 /* 运行标志 */
 #define FMT_F_MINIFY  0x01   /* 压缩模式 */
 #define FMT_F_HTML    0x02   /* 按 HTML 宽松模式处理（允许 void 元素）*/
+#define FMT_F_STRICT  0x04
+#define FMT_F_TABS    0x08
 
 /*---------------------------------------------------------------------------
   输出上下文
@@ -55,6 +57,7 @@ typedef struct {
 
   /* 位置映射，可为 NULL */
   FMTMAP *pMap;
+  FMTJSON *json;
 
 } FMTC;
 

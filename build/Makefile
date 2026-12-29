@@ -56,7 +56,7 @@ N2_C_SRC   := \
 	../src/Styles.c \
 	../src/Dlapi.c \
 	../src/Helpers.c
-N2_CXX_SRC := ../src/Print.cpp
+N2_CXX_SRC := ../src/Print.cpp ../src/Tools.cpp
 
 # Scintilla 核心
 SCI_SRC := \
@@ -126,6 +126,7 @@ MD_SRC := \
 	../src/Format_Ini.c \
 	../src/Format_Log.c \
 	../src/FormatCmd.c \
+	../src/JsonTool.c \
 	../src/UpdateCheck.c \
 	../src/Update.c \
 	../src/TextTools.c \
@@ -158,6 +159,12 @@ all: dirs $(TARGET)
 $(N2_C_SRC:.c=.o) $(MD_SRC:.c=.o): ../src/DocTabs.h
 ../src/Notepad2.o ../src/TabBar.o: ../src/TabBar.h ../src/resource.h
 ../src/Notepad2.o: ../src/version.h ../src/Notepad2.h
+../src/Notepad2.o ../src/JsonTool.o: ../src/JsonTool.h
+../src/Notepad2.o ../src/Tools.o: ../src/Tools.h
+../src/Tools.o: ../src/DocTabs.h ../src/MdTools.h ../src/resource.h ../src/Encoding.h
+../src/MdTools.o ../src/MdCmd.o: ../src/MdTools.h
+../src/JsonTool.o ../src/FormatCmd.o: ../src/resource.h ../src/FormatCmd.h ../src/Format.h
+$(filter ../src/Format%.o,$(C_OBJ)): ../src/Format.h ../src/Format_Int.h
 ../src/Dialogs.o ../src/Helpers.o: ../src/Helpers.h ../src/resource.h
 
 dirs:

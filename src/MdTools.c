@@ -178,16 +178,14 @@ int Md_DisplayWidth(const char *utf8, size_t len)
 
 /* ------------------------------------------------------------ tables */
 
-typedef struct { size_t off, len; } SPAN;
+typedef MD_CSV_CELL SPAN;
 typedef struct { SPAN *v; size_t n, cap; int err; } SPANS;
 typedef struct { size_t *first, *count; size_t n, cap; int err; } ROWS;
 
 enum { AL_NONE, AL_LEFT, AL_RIGHT, AL_CENTER };
 
-static void spans_push(SPANS *a, const char *s, size_t off, size_t end)
+static void span_append(SPANS *a, size_t off, size_t end)
 {
-  while (off < end && is_ws(s[off])) off++;
-  while (end > off && is_ws(s[end-1])) end--;
   if (a->err) return;
   if (a->n == a->cap) {
     size_t cap = a->cap ? a->cap * 2 : 16;
@@ -199,6 +197,13 @@ static void spans_push(SPANS *a, const char *s, size_t off, size_t end)
   a->v[a->n].off = off;
   a->v[a->n].len = end - off;
   a->n++;
+}
+
+static void spans_push(SPANS *spans, const char *text, size_t start, size_t end)
+{
+  while (start < end && is_ws(text[start])) start++;
+  while (end > start && is_ws(text[end-1])) end--;
+  span_append(spans,start,end);
 }
 
 static void rows_push(ROWS *r, size_t first, size_t count)
@@ -445,13 +450,13 @@ int Md_FindTableBlock(const char *text, size_t len, size_t caretPos,
   return 1;
 }
 
-char *Md_CsvToTable(const char *s, size_t len, char delim, size_t *outLen)
+static char *csv_read(const char *s, size_t len, char delim, size_t *outLen, MD_CSV *raw)
 {
   SB pool = { NULL, 0, 0, 0 };
   SPANS cells = { NULL, 0, 0, 0 };
   ROWS rows = { NULL, NULL, 0, 0, 0 };
   size_t i = 0, fieldStart = 0, rowFirst = 0, nAlign = 0, r;
-  int inq = 0, atStart = 1, *aligns = NULL;
+  int inq = 0, atStart = 1, closed = 0, *aligns = NULL;
   const char *eol;
   char *res = NULL;
 
@@ -470,10 +475,11 @@ char *Md_CsvToTable(const char *s, size_t len, char delim, size_t *outLen)
     i = 0;
   }
 
-#define END_FIELD() do { spans_push(&cells, pool.p, fieldStart, pool.n); \
-                         fieldStart = pool.n; atStart = 1; } while (0)
+#define END_FIELD() do { if (raw) span_append(&cells, fieldStart, pool.n); \
+                         if (!raw) spans_push(&cells, pool.p, fieldStart, pool.n); \
+                         fieldStart = pool.n; atStart = 1; closed = 0; } while (0)
 #define END_ROW() do { size_t cnt = cells.n - rowFirst; \
-                       if (cnt == 1 && cells.v[rowFirst].len == 0) cells.n--; \
+                       if (!raw && cnt == 1 && cells.v[rowFirst].len == 0) cells.n--; \
                        else if (cnt > 0) rows_push(&rows, rowFirst, cnt); \
                        rowFirst = cells.n; } while (0)
 
@@ -482,14 +488,17 @@ char *Md_CsvToTable(const char *s, size_t len, char delim, size_t *outLen)
     if (inq) {
       if (c == '"') {
         if (i + 1 < len && s[i+1] == '"') { sb_ch(&pool, '"'); i += 2; }
-        else { inq = 0; i++; }
+        else { inq = 0; closed = raw != NULL; i++; }
       } else if (c == '\r' || c == '\n') {
-        sb_str(&pool, "<br>");
+        if (raw) sb_put(&pool,s+i,(c == '\r' && i+1 < len && s[i+1] == '\n') ? 2 : 1);
+        if (!raw) sb_str(&pool, "<br>");
         i += (c == '\r' && i + 1 < len && s[i+1] == '\n') ? 2 : 1;
-      } else if (c == '|') { sb_str(&pool, "\\|"); i++; }
+      } else if (c == '|' && !raw) { sb_str(&pool, "\\|"); i++; }
       else { sb_ch(&pool, c); i++; }
       continue;
     }
+    if (raw && closed && c != delim && c != '\r' && c != '\n') goto out;
+    if (raw && c == '"' && (!atStart || pool.n != fieldStart)) goto out;
     if (c == '"' && atStart) {
       pool.n = fieldStart;  /* drop leading blanks before the quote */
       inq = 1;
@@ -503,13 +512,14 @@ char *Md_CsvToTable(const char *s, size_t len, char delim, size_t *outLen)
       END_ROW();
       i += (c == '\r' && i + 1 < len && s[i+1] == '\n') ? 2 : 1;
     } else {
-      if (c == '|') sb_str(&pool, "\\|");
+      if (c == '|' && !raw) sb_str(&pool, "\\|");
       else sb_ch(&pool, c);
       if (!is_ws(c)) atStart = 0;
       i++;
     }
   }
-  if (pool.n > fieldStart || cells.n > rowFirst) {
+  if (raw && inq) goto out;
+  if (pool.n > fieldStart || cells.n > rowFirst || (raw && !atStart)) {
     END_FIELD();
     END_ROW();
   }
@@ -520,6 +530,17 @@ char *Md_CsvToTable(const char *s, size_t len, char delim, size_t *outLen)
   nAlign = rows.count[0];
   for (r = 0; r < rows.n; r++)
     if (rows.count[r] > nAlign) nAlign = rows.count[r];
+  if (raw) {
+    if (!sb_grow(&pool,0)) goto out;
+    pool.p[pool.n] = 0;
+    raw->text = pool.p;
+    raw->cells = cells.v;
+    raw->first = rows.first;
+    raw->count = rows.count;
+    raw->rows = rows.n;
+    raw->columns = nAlign;
+    return pool.p;
+  }
   aligns = (int *)calloc(nAlign, sizeof(int));
   if (!aligns) goto out;
   if (!sb_grow(&pool, 0)) goto out;
@@ -532,6 +553,26 @@ out:
   free(rows.count);
   free(aligns);
   return res;
+}
+
+char *Md_CsvToTable(const char *text, size_t length, char delimiter, size_t *outputLength)
+{
+  return csv_read(text,length,delimiter,outputLength,NULL);
+}
+
+int Md_CsvParse(const char *text, size_t length, char delimiter, MD_CSV *output)
+{
+  memset(output,0,sizeof(*output));
+  return csv_read(text,length,delimiter,NULL,output) != NULL;
+}
+
+void Md_CsvFree(MD_CSV *data)
+{
+  free(data->text);
+  free(data->cells);
+  free(data->first);
+  free(data->count);
+  memset(data,0,sizeof(*data));
 }
 
 /* ------------------------------------------------------------ lists */

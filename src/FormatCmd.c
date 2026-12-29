@@ -99,7 +99,7 @@ static int FormatLexerIsPlain(void)
 //
 //  FormatErrMsgId()
 //
-static UINT FormatErrMsgId(int iCode)
+UINT FormatErrMsgId(int iCode)
 {
   switch (iCode) {
     case FMT_E_NOMEM:                return IDS_FMT_ERR_NOMEM;

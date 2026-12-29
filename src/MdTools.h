@@ -33,6 +33,17 @@ int Md_FindTableBlock(const char *text, size_t len, size_t caretPos,
    tab, else ';' if more ';' than ',', else ','). First row = header. */
 char *Md_CsvToTable(const char *s, size_t len, char delim, size_t *outLen);
 
+typedef struct { size_t off, len; } MD_CSV_CELL;
+typedef struct {
+  char *text;
+  MD_CSV_CELL *cells;
+  size_t *first, *count;
+  size_t rows, columns;
+} MD_CSV;
+
+int Md_CsvParse(const char *text, size_t length, char delimiter, MD_CSV *output);
+void Md_CsvFree(MD_CSV *data);
+
 /* ---- List continuation ---- */
 
 #define MD_LIST_NONE     0
