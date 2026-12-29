@@ -2,6 +2,26 @@
 
 本项目沿用 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.1.0](https://github.com/SorenBoot/notepad2md/releases/tag/v0.1.0) - 2026-12-29
+
+### 新增
+
+- **多标签编辑**：在同一个窗口打开多个文件，拖动标签排序，单击鼠标中键关闭标签。
+  切换标签时，每个文件都保留自己的光标位置、未保存的修改和撤销记录。
+- **Windows 集成**：在「设置 → Windows 集成」中按需启用「打开方式」、右键编辑和新建 Markdown 文档，
+  不改变默认应用。还可以重用已有窗口，打开同一文件时直接切回原标签。
+- **HTML 实时预览**：打开 `.html` 或 `.htm` 文件即可预览，编辑时无需先保存。
+  支持本地样式表和相对路径图片，不执行网页脚本。按 `Ctrl+Alt+M` 切换预览。
+
+感谢 [Issue #2](https://github.com/SorenBoot/notepad2md/issues/2) 提出的多标签和 Windows 集成建议。
+
+## [0.0.5](https://github.com/SorenBoot/notepad2md/releases/tag/v0.0.5) - 2026-12-24
+
+### 修复
+
+- **YAML 语法高亮**：修复打开含有空键或 `version: # 备注` 这类写法的 YAML 文件时，
+  可能在文件末尾触发断言的问题（[Issue #1](https://github.com/SorenBoot/notepad2md/issues/1)）。
+
 ## [0.0.4] - 2026-11-02
 
 ### 新增
