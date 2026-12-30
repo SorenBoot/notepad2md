@@ -59,6 +59,7 @@
 */
 HWND      hwndStatus;
 static HWND hwndTabs;
+static BOOL bMultiTab;
 HWND      hwndToolbar;
 HWND      hwndReBar;
 HWND      hwndEdit;
@@ -940,6 +941,17 @@ static BOOL ConfirmWindow(void)
   return ok;
 }
 
+static BOOL TabBarVisible(void)
+{
+  return hwndTabs && (GetWindowLong(hwndTabs,GWL_STYLE) & WS_VISIBLE);
+}
+
+static void UpdateTabBar(HWND hwnd)
+{
+  ShowWindow(hwndTabs,bMultiTab || firstDoc->next ? SW_SHOWNA : SW_HIDE);
+  SendWMSize(hwnd);
+}
+
 LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
 {
   static BOOL bShutdownOK;
@@ -978,12 +990,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
     case WM_TAB_CLOSE:
     case WM_TAB_ACTIVATE:
     case WM_TAB_MOVE: {
-      if (flagPasteBoard) return FALSE;
+      if (!TabBarVisible()) return FALSE;
       docBusy = TRUE;
       BOOL ok = TRUE;
       if (umsg == WM_TAB_MOVE) DocMove(wParam,lParam);
       if (umsg == WM_TAB_ACTIVATE) ok = DocActivate(wParam);
       if (umsg == WM_TAB_CLOSE) ok = DocClose(wParam);
+      if (umsg == WM_TAB_CLOSE && ok && !bMultiTab && !firstDoc->next) UpdateTabBar(hwnd);
       docBusy = FALSE;
       TabBarRefresh();
       if (!docFailed) SetFocus(hwndEdit);
@@ -1205,6 +1218,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd,UINT umsg,WPARAM wParam,LPARAM lParam)
       {
         PCOPYDATASTRUCT pcds = (PCOPYDATASTRUCT)lParam;
         if (flagPasteBoard) return FALSE;
+        if (!bMultiTab && pcds->dwData == DATA_NOTEPAD2_PARAMS) return FALSE;
         if (pcds->dwData == DATA_QUERY_DOCUMENT) {
           LPCWSTR path = pcds->lpData;
           if (pcds->cbData < sizeof(WCHAR) || pcds->cbData > MAX_PATH*sizeof(WCHAR) ||
@@ -1580,6 +1594,7 @@ LRESULT MsgCreate(HWND hwnd,WPARAM wParam,LPARAM lParam)
   hwndEdit = EditCreate(hwnd);
   if (hwndEdit) DocInit();
   if (!flagPasteBoard) hwndTabs = TabBarCreate(hwnd,hInstance);
+  if (hwndTabs && !bMultiTab) ShowWindow(hwndTabs,SW_HIDE);
 
   // Tabs
   SendMessage(hwndEdit,SCI_SETUSETABS,!bTabsAsSpaces,0);
@@ -2658,7 +2673,7 @@ void MsgSize(HWND hwnd,WPARAM wParam,LPARAM lParam)
     cy -= (rc.bottom - rc.top);
   }
 
-  if (hwndTabs) {
+  if (TabBarVisible()) {
     int height = TabBarHeight();
     SetWindowPos(hwndTabs,NULL,0,y,cx,height,SWP_NOZORDER|SWP_NOACTIVATE);
     y += height;
@@ -2745,8 +2760,8 @@ void MsgInitMenu(HWND hwnd,WPARAM wParam,LPARAM lParam)
 
   i = lstrlen(szCurFile);
   EnableCmd(hmenu,IDM_FILE_REVERT,i);
-  EnableCmd(hmenu,IDM_TAB_CLOSE,!flagPasteBoard);
-  EnableCmd(hmenu,IDM_TAB_LIST,!flagPasteBoard);
+  EnableCmd(hmenu,IDM_TAB_CLOSE,TabBarVisible());
+  EnableCmd(hmenu,IDM_TAB_LIST,TabBarVisible());
   EnableCmd(hmenu,IDM_TAB_PREVIOUS,firstDoc->next != NULL);
   EnableCmd(hmenu,IDM_TAB_NEXT,firstDoc->next != NULL);
   EnableCmd(hmenu,IDM_FILE_LAUNCH,i);
@@ -3012,6 +3027,8 @@ void MsgInitMenu(HWND hwnd,WPARAM wParam,LPARAM lParam)
   EnableCmd(hmenu,IDM_VIEW_SAVESETTINGS,i);
 
   i = (lstrlen(szIniFile) > 0 || lstrlen(szIniFile2) > 0);
+  CheckCmd(hmenu,IDM_VIEW_MULTITAB,bMultiTab && !flagPasteBoard);
+  EnableCmd(hmenu,IDM_VIEW_MULTITAB,i && !flagPasteBoard);
   EnableCmd(hmenu,IDM_VIEW_SAVESETTINGSNOW,i);
 
 }
@@ -3041,7 +3058,7 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
     }
 
     case IDM_TAB_LIST:
-      TabBarMenu();
+      if (TabBarVisible()) TabBarMenu();
       break;
 
     case IDM_FILE_NEW:
@@ -4860,6 +4877,26 @@ LRESULT MsgCommand(HWND hwnd,WPARAM wParam,LPARAM lParam)
         bStickyWinPos = 0;
         IniSetInt(L"Settings2",L"StickyWindowPosition",0);
       }
+      break;
+
+
+    case IDM_VIEW_MULTITAB:
+      if (flagPasteBoard || (!*szIniFile && !*szIniFile2)) break;
+      if (!*szIniFile) {
+        if (!CreateIniFileEx(szIniFile2)) {
+          MsgBox(MBWARN,IDS_CREATEINI_FAIL);
+          break;
+        }
+        lstrcpy(szIniFile,szIniFile2);
+        *szIniFile2 = 0;
+      }
+      if (!IniSetInt(L"Settings2",L"MultiTab",!bMultiTab)) {
+        dwLastIOError = GetLastError();
+        MsgBox(MBWARN,IDS_WRITEINI_FAIL);
+        break;
+      }
+      bMultiTab = !bMultiTab;
+      UpdateTabBar(hwnd);
       break;
 
 
@@ -7083,6 +7120,7 @@ void LoadFlags()
 
   LoadIniSection(L"Settings2",pIniSection,cchIniSection);
 
+  bMultiTab = IniSectionGetInt(pIniSection,L"MultiTab",1) != 0;
   if (!flagReuseWindow && !flagNoReuseWindow) {
 
     if (!IniSectionGetInt(pIniSection,L"ReuseWindow",0))
@@ -7688,6 +7726,18 @@ BOOL DocClose(UINT_PTR id)
   return TRUE;
 }
 
+static void OpenDocumentWindow(LPCWSTR path)
+{
+  WCHAR exe[MAX_PATH], args[2*MAX_PATH+40] = L"/n";
+  GetModuleFileName(NULL,exe,COUNTOF(exe));
+  if (!flagPasteBoard) {
+    const BOOL locate = *path && IniGetInt(L"Settings2",L"SingleFileInstance",0);
+    wsprintf(args,L"%s /sysmru=%i /f \"%s\"",locate ? L"/ns" : L"/n",flagUseSystemMRU == 2,szIniFile);
+  }
+  if (*path) wsprintf(StrEnd(args),L" \"%s\"",path);
+  ShellExecute(hwndMain,L"open",exe,args,NULL,SW_SHOWNORMAL);
+}
+
 //=============================================================================
 //
 //  FileLoad()
@@ -7695,14 +7745,10 @@ BOOL DocClose(UINT_PTR id)
 //
 BOOL FileLoad(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect,LPCWSTR lpszFile)
 {
-  if (flagPasteBoard && untitledCount && !bReload) {
+  if (untitledCount && !bReload && (flagPasteBoard || (!bMultiTab && bNew))) {
     WCHAR path[MAX_PATH] = L"";
     if (!bNew && !*lpszFile && !OpenFileDlg(hwndMain,path,COUNTOF(path),NULL)) return FALSE;
-    WCHAR exe[MAX_PATH], args[MAX_PATH+16];
-    GetModuleFileName(NULL,exe,MAX_PATH);
-    lstrcpy(args,L"/n");
-    if (!bNew) wsprintf(args,L"/n \"%s\"",*lpszFile ? lpszFile : path);
-    ShellExecute(hwndMain,L"open",exe,args,NULL,SW_SHOWNORMAL);
+    OpenDocumentWindow(*lpszFile ? lpszFile : path);
     return FALSE;
   }
   BOOL nested = docBusy;
@@ -7802,6 +7848,10 @@ static BOOL LoadDocument(BOOL bDontSave,BOOL bNew,BOOL bReload,BOOL bNoEncDetect
   if (!bReload && existing) return DocActivate(existing->id);
   BOOL replaceBlank = activeDoc->id == 1 && !activeDoc->path[0] && !firstDoc->next &&
     !activeDoc->revision && !DocDirty(activeDoc);
+  if (!bMultiTab && !bReload && !replaceBlank) {
+    OpenDocumentWindow(szFileName);
+    return FALSE;
+  }
   if (!DocCandidate()) return FALSE;
 
   // Ask to create a new file...
@@ -8358,7 +8408,7 @@ BOOL ActivatePrevInst()
     }
   }
 
-  if (flagNoReuseWindow)
+  if (flagNoReuseWindow || (!bMultiTab && lpFileArg))
     return(FALSE);
 
   hwnd = NULL;

@@ -408,6 +408,7 @@ BEGIN
         MENUITEM "Auto Close &HTML/XML\tCtrl+Shift+H",
                                                 IDM_VIEW_AUTOCLOSETAGS
         MENUITEM SEPARATOR
+        MENUITEM "Enable Ta&bs",                IDM_VIEW_MULTITAB
         MENUITEM "&Reuse Window",               IDM_VIEW_REUSEWINDOW
         MENUITEM "Sticky Window &Position",     IDM_VIEW_STICKYWINPOS
         MENUITEM "&Always On Top\tAlt+T",       IDM_VIEW_ALWAYSONTOP
@@ -2803,6 +2804,7 @@ BEGIN
         MENUITEM "自动关闭 HTML/XML(&H)\tCtrl+Shift+H",
                                                 IDM_VIEW_AUTOCLOSETAGS
         MENUITEM SEPARATOR
+        MENUITEM "启用多标签(&B)",             IDM_VIEW_MULTITAB
         MENUITEM "重用窗口(&R)",               IDM_VIEW_REUSEWINDOW
         MENUITEM "固定窗口位置(&P)",     IDM_VIEW_STICKYWINPOS
         MENUITEM "总在最前(&A)\tAlt+T",       IDM_VIEW_ALWAYSONTOP

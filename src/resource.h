@@ -334,6 +334,7 @@
 #define IDM_VIEW_SAVESETTINGSNOW        40444
 #define IDM_VIEW_MDPREVIEW              40445
 #define IDM_WINDOWS_INTEGRATION         40446
+#define IDM_VIEW_MULTITAB               40447
 #define IDM_VIEW_OUTLINE                 40448
 #define IDM_OUTLINE_GOTO                 40449
 /* 文本 / 编解码命令（TextCmd.c）*/
