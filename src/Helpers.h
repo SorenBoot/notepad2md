@@ -237,7 +237,7 @@ VOID RestoreWndFromTray(HWND hWnd);
 #define INTEGRATE_CONTEXT  2
 #define INTEGRATE_NEW      4
 DWORD GetWindowsIntegration(void);
-LONG SetWindowsIntegration(HANDLE transaction,DWORD changes,DWORD enabled);
+LONG SetWindowsIntegration(DWORD flag,BOOL enable);
 
 
 

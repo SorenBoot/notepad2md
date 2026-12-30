@@ -662,6 +662,11 @@
 #define IDS_ERR_SAVE_MEMORY            50128
 #define IDS_ERR_SAVE_LIMIT             50129
 #define IDS_ERR_CONVERT_MEMORY         50130
+#define IDS_INTEGRATION_OPENWITH       50133
+#define IDS_INTEGRATION_CONTEXT        50134
+#define IDS_INTEGRATION_NEW            50135
+#define IDS_INTEGRATION_OPENING        50136
+#define IDS_INTEGRATION_PARTIAL        50137
 #define IDJ_FORMAT                     50200
 #define IDJ_PACK                       50201
 #define IDJ_VALIDATE                   50202

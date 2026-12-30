@@ -24,6 +24,7 @@
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <commctrl.h>
+#include <ktmw32.h>
 #include <uxtheme.h>
 #include <stdio.h>
 #include <string.h>
@@ -2412,30 +2413,83 @@ DWORD GetWindowsIntegration(void)
 typedef struct {
   HANDLE transaction;
   BOOL enable;
-  WCHAR created[4096];
+  BOOL replace;
+  BOOL tracked;
+  WCHAR records[4096];
   DWORD used;
 } SHELLCHANGE;
 
-static LONG ShellValue(HKEY key,LPCWSTR name,LPCWSTR data,BOOL enable)
+static LONG RememberEntry(SHELLCHANGE *change,LPCWSTR entry)
 {
+  for (LPCWSTR record = change->records; *record; record += lstrlen(record)+1) {
+    if (!lstrcmp(record,entry)) return ERROR_SUCCESS;
+  }
+  DWORD length = lstrlen(entry)+1;
+  if (change->used + length >= COUNTOF(change->records)) return ERROR_MORE_DATA;
+  lstrcpy(change->records+change->used,entry);
+  change->used += length;
+  change->records[change->used] = 0;
+  return ERROR_SUCCESS;
+}
+
+static BOOL ForgetEntry(SHELLCHANGE *change,LPCWSTR entry)
+{
+  WCHAR *record = change->records;
+  while (*record && lstrcmp(record,entry)) record += lstrlen(record)+1;
+  if (!*record) return FALSE;
+  DWORD length = lstrlen(record)+1;
+  change->used -= length;
+  memmove(record,record+length,(change->records+change->used+1-record)*sizeof(WCHAR));
+  return TRUE;
+}
+
+static LONG ShellValue(SHELLCHANGE *change,HKEY key,LPCWSTR shared,LPCWSTR name,LPCWSTR data,LPCWSTR previous)
+{
+  DWORD format = data ? REG_SZ : REG_NONE;
+  DWORD bytes = data ? (lstrlen(data)+1)*sizeof(WCHAR) : 0;
+  if (change->enable && change->replace) {
+    ForgetEntry(change,shared);
+    return RegSetValueEx(key,name,0,format,(const BYTE*)data,bytes);
+  }
   WCHAR current[MAX_PATH+32];
   DWORD type, size = sizeof(current);
   LONG error = RegQueryValueEx(key,name,NULL,&type,(BYTE*)current,&size);
-  DWORD format = data ? REG_SZ : REG_NONE;
-  DWORD bytes = data ? (lstrlen(data)+1)*sizeof(WCHAR) : 0;
-  if (enable) {
-    if (!error || error == ERROR_MORE_DATA) return ERROR_ALREADY_EXISTS;
-    if (error != ERROR_FILE_NOT_FOUND) return error;
+  if (error == ERROR_FILE_NOT_FOUND) {
+    if (!change->enable) return ERROR_SUCCESS;
+    ForgetEntry(change,shared);
     return RegSetValueEx(key,name,0,format,(const BYTE*)data,bytes);
   }
-  if (error == ERROR_FILE_NOT_FOUND || error == ERROR_MORE_DATA) return ERROR_SUCCESS;
+  if (error == ERROR_MORE_DATA) return change->enable ? ERROR_ALREADY_EXISTS : ERROR_SUCCESS;
   if (error) return error;
-  if (type != format || size != bytes || (bytes && memcmp(data,current,bytes))) return ERROR_SUCCESS;
+  if (type != format || size != bytes || (bytes && memcmp(data,current,bytes))) {
+    if (!change->enable) return ERROR_SUCCESS;
+    if (!change->tracked || !previous || type != REG_SZ ||
+        size != (lstrlen(previous)+1)*sizeof(WCHAR) || memcmp(previous,current,size))
+      return ERROR_ALREADY_EXISTS;
+    for (LPCWSTR record = change->records; *record; record += lstrlen(record)+1) {
+      if (!lstrcmp(record,shared)) return ERROR_ALREADY_EXISTS;
+    }
+    return RegSetValueEx(key,name,0,format,(const BYTE*)data,bytes);
+  }
+  if (change->enable && (!change->tracked || (previous && lstrcmp(previous,data))))
+    return RememberEntry(change,shared);
+  if (change->enable) return ERROR_SUCCESS;
   return RegDeleteValue(key,name);
 }
 
-static LONG ChangeShellValue(SHELLCHANGE *change,LPCWSTR path,LPCWSTR name,LPCWSTR data)
+static BOOL ShellString(HKEY key,LPCWSTR name,LPCWSTR expected)
 {
+  WCHAR current[MAX_PATH+32];
+  DWORD bytes = sizeof(current);
+  return !RegGetValue(key,NULL,name,RRF_RT_REG_SZ,NULL,current,&bytes) &&
+         bytes == (lstrlen(expected)+1)*sizeof(WCHAR) && !lstrcmpi(current,expected);
+}
+
+static LONG ChangeShellValue(SHELLCHANGE *change,LPCWSTR path,LPCWSTR name,LPCWSTR data,LPCWSTR previous)
+{
+  WCHAR shared[192];
+  wsprintf(shared,L"%s|%s",path,name ? name : L"");
+  if (!change->enable && (ForgetEntry(change,shared) || !change->tracked)) return ERROR_SUCCESS;
   HKEY key;
   WCHAR part[128];
   lstrcpy(part,path);
@@ -2448,20 +2502,21 @@ static LONG ChangeShellValue(SHELLCHANGE *change,LPCWSTR path,LPCWSTR name,LPCWS
         break;
       }
       if (error != ERROR_FILE_NOT_FOUND) return error;
-      DWORD length = lstrlen(part)+1;
-      if (change->used + length >= COUNTOF(change->created)) return ERROR_MORE_DATA;
-      lstrcpy(change->created+change->used,part);
-      change->used += length;
-      change->created[change->used] = 0;
+      error = RememberEntry(change,part);
+      if (error) return error;
       if (!PathRemoveFileSpec(part)) break;
     }
     DWORD disposition;
     LONG error = RegCreateKeyTransacted(HKEY_CURRENT_USER,path,0,NULL,0,KEY_READ|KEY_WRITE,
                                         NULL,&key,&disposition,transaction,NULL);
     if (error) return error;
-    if (disposition == REG_OPENED_EXISTING_KEY && name && !lstrcmp(name,L"NullFile"))
-      error = ERROR_ALREADY_EXISTS;
-    if (!error) error = ShellValue(key,name,data,TRUE);
+    if (disposition == REG_OPENED_EXISTING_KEY && !change->tracked && name && !lstrcmp(name,L"ItemName")) {
+      DWORD children, values;
+      error = RegQueryInfoKey(key,NULL,NULL,NULL,&children,NULL,NULL,&values,NULL,NULL,NULL,NULL);
+      if (!error && (children || (values && (values != 2 || !ShellString(key,name,data) ||
+          !ShellString(key,L"NullFile",L""))))) error = ERROR_ALREADY_EXISTS;
+    }
+    if (!error) error = ShellValue(change,key,shared,name,data,previous);
     RegCloseKey(key);
     return error;
   }
@@ -2472,17 +2527,12 @@ static LONG ChangeShellValue(SHELLCHANGE *change,LPCWSTR path,LPCWSTR name,LPCWS
     BOOL exists = !error;
     if (!error) {
       DWORD children, values;
-      if (!lstrcmp(part,path)) error = ShellValue(key,name,data,FALSE);
+      if (!lstrcmp(part,path)) error = ShellValue(change,key,shared,name,data,previous);
       if (!error) error = RegQueryInfoKey(key,NULL,NULL,NULL,&children,NULL,NULL,&values,NULL,NULL,NULL,NULL);
       RegCloseKey(key);
       if (error || children || values) return error;
     }
-    WCHAR *record = change->created;
-    while (*record && lstrcmp(record,part)) record += lstrlen(record)+1;
-    if (!*record) return ERROR_SUCCESS;
-    DWORD length = lstrlen(record)+1;
-    change->used -= length;
-    memmove(record,record+length,(change->created+change->used+1-record)*sizeof(WCHAR));
+    if (!ForgetEntry(change,part)) return ERROR_SUCCESS;
     if (exists) {
       error = RegDeleteKeyTransacted(HKEY_CURRENT_USER,part,0,0,transaction,NULL);
       if (error) return error;
@@ -2491,33 +2541,39 @@ static LONG ChangeShellValue(SHELLCHANGE *change,LPCWSTR path,LPCWSTR name,LPCWS
   return ERROR_SUCCESS;
 }
 
-static LONG ChangeIntegration(SHELLCHANGE *change,DWORD flag,LPCWSTR exe)
+static LONG ChangeIntegration(SHELLCHANGE *change,DWORD flag,LPCWSTR exe,LPCWSTR previous)
 {
+  change->replace = flag != INTEGRATE_NEW;
   WCHAR command[MAX_PATH+8], verb[MAX_PATH+32], item[MAX_PATH+32];
+  WCHAR previousCommand[MAX_PATH+8], previousVerb[MAX_PATH+32], previousItem[MAX_PATH+32];
   wsprintf(command,L"\"%s\" \"%%1\"",exe);
   wsprintf(verb,L"@%s,-%u",exe,IDS_INTEGRATION_VERB);
   wsprintf(item,L"@%s,-%u",exe,IDS_INTEGRATION_DOCUMENT);
+  wsprintf(previousCommand,L"\"%s\" \"%%1\"",previous);
+  wsprintf(previousVerb,L"@%s,-%u",previous,IDS_INTEGRATION_VERB);
+  wsprintf(previousItem,L"@%s,-%u",previous,IDS_INTEGRATION_DOCUMENT);
   const struct {
     DWORD flag;
-    LPCWSTR key, name, data;
+    LPCWSTR key, name, data, previous;
   } entries[] = {
-    {INTEGRATE_CONTEXT,L"Software\\Classes\\*\\shell\\notepad2md",L"MUIVerb",verb},
-    {INTEGRATE_CONTEXT,L"Software\\Classes\\*\\shell\\notepad2md",L"Icon",exe},
-    {INTEGRATE_CONTEXT,L"Software\\Classes\\*\\shell\\notepad2md\\command",NULL,command},
-    {INTEGRATE_NEW,L"Software\\Classes\\.md\\ShellNew",L"NullFile",L""},
-    {INTEGRATE_NEW,L"Software\\Classes\\.md\\ShellNew",L"ItemName",item},
-    {INTEGRATE_OPENWITH,L"Software\\Classes\\notepad2md.Document",NULL,L"notepad2md"},
-    {INTEGRATE_OPENWITH,L"Software\\Classes\\notepad2md.Document\\DefaultIcon",NULL,exe},
-    {INTEGRATE_OPENWITH,L"Software\\Classes\\notepad2md.Document\\shell\\open\\command",NULL,command},
-    {INTEGRATE_OPENWITH,L"Software\\Classes\\Applications\\notepad2md.exe",L"FriendlyAppName",L"notepad2md"},
-    {INTEGRATE_OPENWITH,L"Software\\Classes\\Applications\\notepad2md.exe\\shell\\open\\command",NULL,command},
-    {INTEGRATE_OPENWITH,L"Software\\notepad2md\\Capabilities",L"ApplicationName",L"notepad2md"},
-    {INTEGRATE_OPENWITH,L"Software\\notepad2md\\Capabilities",L"ApplicationDescription",L"Markdown, HTML & text editor"},
-    {INTEGRATE_OPENWITH,L"Software\\RegisteredApplications",L"notepad2md",L"Software\\notepad2md\\Capabilities"}
+    {INTEGRATE_CONTEXT,L"Software\\Classes\\*\\shell\\notepad2md",L"MUIVerb",verb,previousVerb},
+    {INTEGRATE_CONTEXT,L"Software\\Classes\\*\\shell\\notepad2md",L"Icon",exe,previous},
+    {INTEGRATE_CONTEXT,L"Software\\Classes\\*\\shell\\notepad2md\\command",NULL,command,previousCommand},
+    {INTEGRATE_NEW,L"Software\\Classes\\.md\\ShellNew",L"ItemName",item,previousItem},
+    {INTEGRATE_NEW,L"Software\\Classes\\.md\\ShellNew",L"NullFile",L"",NULL},
+    {INTEGRATE_OPENWITH,L"Software\\Classes\\notepad2md.Document",NULL,L"notepad2md",NULL},
+    {INTEGRATE_OPENWITH,L"Software\\Classes\\notepad2md.Document\\DefaultIcon",NULL,exe,previous},
+    {INTEGRATE_OPENWITH,L"Software\\Classes\\notepad2md.Document\\shell\\open\\command",NULL,command,previousCommand},
+    {INTEGRATE_OPENWITH,L"Software\\Classes\\Applications\\notepad2md.exe",L"FriendlyAppName",L"notepad2md",NULL},
+    {INTEGRATE_OPENWITH,L"Software\\Classes\\Applications\\notepad2md.exe\\shell\\open\\command",NULL,command,previousCommand},
+    {INTEGRATE_OPENWITH,L"Software\\notepad2md\\Capabilities",L"ApplicationName",L"notepad2md",NULL},
+    {INTEGRATE_OPENWITH,L"Software\\notepad2md\\Capabilities",L"ApplicationDescription",L"Markdown, HTML & text editor",NULL},
+    {INTEGRATE_OPENWITH,L"Software\\RegisteredApplications",L"notepad2md",L"Software\\notepad2md\\Capabilities",NULL}
   };
   for (int index = 0; index < COUNTOF(entries); ++index) {
     if (entries[index].flag != flag) continue;
-    LONG error = ChangeShellValue(change,entries[index].key,entries[index].name,entries[index].data);
+    LONG error = ChangeShellValue(change,entries[index].key,entries[index].name,
+                                  entries[index].data,entries[index].previous);
     if (error) return error;
   }
   if (flag != INTEGRATE_OPENWITH) return ERROR_SUCCESS;
@@ -2526,62 +2582,92 @@ static LONG ChangeIntegration(SHELLCHANGE *change,DWORD flag,LPCWSTR exe)
     WCHAR key[80];
     LPCWSTR extension = extensions[index];
     wsprintf(key,L"Software\\Classes\\%s\\OpenWithProgids",extension);
-    LONG error = ChangeShellValue(change,key,L"notepad2md.Document",NULL);
+    LONG error = ChangeShellValue(change,key,L"notepad2md.Document",NULL,NULL);
     if (error) return error;
-    error = ChangeShellValue(change,L"Software\\Classes\\Applications\\notepad2md.exe\\SupportedTypes",extension,L"");
+    error = ChangeShellValue(change,L"Software\\Classes\\Applications\\notepad2md.exe\\SupportedTypes",extension,L"",NULL);
     if (error) return error;
-    error = ChangeShellValue(change,L"Software\\notepad2md\\Capabilities\\FileAssociations",extension,L"notepad2md.Document");
+    error = ChangeShellValue(change,L"Software\\notepad2md\\Capabilities\\FileAssociations",extension,L"notepad2md.Document",NULL);
     if (error) return error;
   }
   return ERROR_SUCCESS;
 }
 
-LONG SetWindowsIntegration(HANDLE transaction,DWORD changes,DWORD enabled)
+static LONG UpdateIntegration(SHELLCHANGE *change,HKEY state,LPCWSTR name,DWORD flag,BOOL recorded)
 {
-  SHELLCHANGE change = {transaction};
+  WCHAR exe[MAX_PATH], ownership[96], previous[MAX_PATH] = L"";
+  DWORD size = sizeof(exe);
+  LONG error = RegGetValue(state,NULL,name,RRF_RT_REG_SZ,NULL,exe,&size);
+  if (error && error != ERROR_FILE_NOT_FOUND) return error;
+  BOOL registered = !error;
+  wsprintf(ownership,L"%s|%s",integrationKey,name);
+  BOOL untracked = ForgetEntry(change,ownership);
+  change->tracked = registered && recorded && !untracked;
+  if (!change->enable && !registered) return ERROR_SUCCESS;
+  if (change->enable) {
+    if (registered) lstrcpy(previous,exe);
+    DWORD length = GetModuleFileName(NULL,exe,COUNTOF(exe));
+    if (!length || length >= COUNTOF(exe)) return ERROR_BAD_PATHNAME;
+  }
+  error = ChangeIntegration(change,flag,exe,*previous ? previous : exe);
+  if (error) return error;
+  return change->enable ? RegSetValueEx(state,name,0,REG_SZ,(const BYTE*)exe,(lstrlen(exe)+1)*sizeof(WCHAR))
+                        : RegDeleteValue(state,name);
+}
+
+static LONG SaveIntegration(SHELLCHANGE *change,HKEY state,DWORD disposition,DWORD flag)
+{
+  DWORD size = sizeof(change->records)-2*sizeof(WCHAR);
+  LONG error = RegGetValue(state,NULL,L"IntegrationKeys",RRF_RT_REG_MULTI_SZ,NULL,change->records,&size);
+  BOOL recorded = !error;
+  if (error && error != ERROR_FILE_NOT_FOUND) return error;
+  if (disposition == REG_CREATED_NEW_KEY) lstrcpy(change->records,integrationKey);
+  while (change->records[change->used]) change->used += lstrlen(change->records+change->used)+1;
+  if (!recorded) {
+    for (int index = 0; index < COUNTOF(integrations); ++index) {
+      if (RegGetValue(state,NULL,integrations[index].name,RRF_RT_REG_SZ,NULL,NULL,NULL)) continue;
+      WCHAR ownership[96];
+      wsprintf(ownership,L"%s|%s",integrationKey,integrations[index].name);
+      error = RememberEntry(change,ownership);
+      if (error) return error;
+    }
+  }
+  for (int index = 0; index < COUNTOF(integrations); ++index) {
+    if (flag != integrations[index].flag) continue;
+    error = UpdateIntegration(change,state,integrations[index].name,flag,recorded);
+    if (error) return error;
+  }
+  for (int index = 0; index < COUNTOF(integrations); ++index) {
+    if (!RegQueryValueEx(state,integrations[index].name,NULL,NULL,NULL,NULL))
+      return RegSetValueEx(state,L"IntegrationKeys",0,REG_MULTI_SZ,(BYTE*)change->records,
+                           (max(1,change->used)+1)*sizeof(WCHAR));
+  }
+  if (recorded) {
+    error = RegDeleteValue(state,L"IntegrationKeys");
+    if (error) return error;
+  }
+  if (lstrcmp(change->records,integrationKey)) return ERROR_SUCCESS;
+  DWORD children, values;
+  error = RegQueryInfoKey(state,NULL,NULL,NULL,&children,NULL,NULL,&values,NULL,NULL,NULL,NULL);
+  if (error || children || values) return error;
+  return RegDeleteKeyTransacted(HKEY_CURRENT_USER,integrationKey,0,0,change->transaction,NULL);
+}
+
+LONG SetWindowsIntegration(DWORD flag,BOOL enable)
+{
+  HANDLE transaction = CreateTransaction(NULL,NULL,0,0,0,0,NULL);
+  if (transaction == INVALID_HANDLE_VALUE) return GetLastError();
+  SHELLCHANGE change = {transaction,enable};
   HKEY state;
   DWORD disposition;
   LONG error = RegCreateKeyTransacted(HKEY_CURRENT_USER,integrationKey,0,NULL,0,KEY_READ|KEY_WRITE,
                                       NULL,&state,&disposition,transaction,NULL);
-  if (error) return error;
-  DWORD size = sizeof(change.created)-2*sizeof(WCHAR);
-  error = RegGetValue(state,NULL,L"IntegrationKeys",RRF_RT_REG_MULTI_SZ,NULL,change.created,&size);
-  if (error == ERROR_FILE_NOT_FOUND) error = ERROR_SUCCESS;
-  if (disposition == REG_CREATED_NEW_KEY) lstrcpy(change.created,integrationKey);
-  while (!error && change.created[change.used]) change.used += lstrlen(change.created+change.used)+1;
-  for (int pass = 0; !error && pass < 2; ++pass) {
-    change.enable = (pass == 0);
-    DWORD pending = changes & (change.enable ? enabled : ~enabled);
-    for (int index = 0; !error && index < COUNTOF(integrations); ++index) {
-      DWORD flag = integrations[index].flag;
-      if (!(pending & flag)) continue;
-      WCHAR exe[MAX_PATH];
-      LPCWSTR name = integrations[index].name;
-      size = sizeof(exe);
-      if (!change.enable) error = RegGetValue(state,NULL,name,RRF_RT_REG_SZ,NULL,exe,&size);
-      if (change.enable) {
-        DWORD length = GetModuleFileName(NULL,exe,COUNTOF(exe));
-        if (!length || length >= COUNTOF(exe)) error = ERROR_BAD_PATHNAME;
-      }
-      if (!error) error = ShellValue(state,name,exe,change.enable);
-      if (!error) error = ChangeIntegration(&change,flag,exe);
-    }
+  if (!error) {
+    error = SaveIntegration(&change,state,disposition,flag);
+    RegCloseKey(state);
   }
-  for (int index = 0; !error && index < COUNTOF(integrations); ++index) {
-    if (!(changes & integrations[index].flag) &&
-        !RegQueryValueEx(state,integrations[index].name,NULL,NULL,NULL,NULL)) enabled |= integrations[index].flag;
-  }
-  if (!error && enabled)
-    error = RegSetValueEx(state,L"IntegrationKeys",0,REG_MULTI_SZ,(BYTE*)change.created,
-                          (max(1,change.used)+1)*sizeof(WCHAR));
-  if (!error && !enabled) {
-    error = RegDeleteValue(state,L"IntegrationKeys");
-    DWORD children, values;
-    if (!error) error = RegQueryInfoKey(state,NULL,NULL,NULL,&children,NULL,NULL,&values,NULL,NULL,NULL,NULL);
-    if (!error && !children && !values && !lstrcmp(change.created,integrationKey))
-      error = RegDeleteKeyTransacted(HKEY_CURRENT_USER,integrationKey,0,0,transaction,NULL);
-  }
-  RegCloseKey(state);
+  if (!error && !CommitTransaction(transaction)) error = GetLastError();
+  if (error) RollbackTransaction(transaction);
+  CloseHandle(transaction);
   return error;
 }
 

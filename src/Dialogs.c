@@ -24,7 +24,6 @@
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <commdlg.h>
-#include <ktmw32.h>
 #include <string.h>
 #include "scintilla.h"
 #include "notepad2.h"
@@ -1386,31 +1385,50 @@ BOOL FileMRUDlg(HWND hwnd,LPWSTR lpstrFile)
 }
 
 
+static const struct {
+  int control;
+  DWORD flag;
+  UINT label;
+  LPCWSTR setting;
+} integrationOptions[] = {
+  {IDC_OPENWITH_APP,INTEGRATE_OPENWITH,IDS_INTEGRATION_OPENWITH},
+  {IDC_NEW_MARKDOWN,INTEGRATE_NEW,IDS_INTEGRATION_NEW},
+  {IDC_EXPLORER_MENU,INTEGRATE_CONTEXT,IDS_INTEGRATION_CONTEXT},
+  {IDC_REUSE_WINDOW,8,IDS_INTEGRATION_OPENING,L"ReuseWindow"},
+  {IDC_LOCATE_TAB,16,IDS_INTEGRATION_OPENING,L"SingleFileInstance"}
+};
+
+static void LoadIntegrationOptions(HWND hwnd)
+{
+  extern WCHAR szIniFile2[MAX_PATH];
+  DWORD saved = GetWindowsIntegration();
+  for (int index = 0; index < COUNTOF(integrationOptions); ++index) {
+    int control = integrationOptions[index].control;
+    LPCWSTR setting = integrationOptions[index].setting;
+    if (setting) {
+      EnableWindow(GetDlgItem(hwnd,control),*szIniFile || *szIniFile2);
+      if (*szIniFile && IniGetInt(L"Settings2",setting,0)) saved |= integrationOptions[index].flag;
+    }
+    CheckDlgButton(hwnd,control,(saved & integrationOptions[index].flag) ? BST_CHECKED : BST_UNCHECKED);
+  }
+  SetWindowLongPtr(hwnd,DWLP_USER,saved);
+}
+
+static void IntegrationError(LPWSTR report,UINT label,LONG error)
+{
+  WCHAR option[48], format[128];
+  GetString(label,option,COUNTOF(option));
+  UINT message = error == ERROR_ALREADY_EXISTS ? IDS_INTEGRATION_CONFLICT : IDS_INTEGRATION_FAILED;
+  GetString(message,format,COUNTOF(format));
+  if (*report) lstrcat(report,L"\n");
+  wsprintf(StrEnd(report),format,option,error);
+}
+
 INT_PTR CALLBACK WindowsIntegrationDlgProc(HWND hwnd,UINT message,WPARAM wParam,LPARAM lParam)
 {
   extern WCHAR szIniFile2[MAX_PATH];
-  static const struct {
-    int control;
-    DWORD flag;
-    LPCWSTR setting;
-  } options[] = {
-    {IDC_OPENWITH_APP,INTEGRATE_OPENWITH},
-    {IDC_EXPLORER_MENU,INTEGRATE_CONTEXT},
-    {IDC_NEW_MARKDOWN,INTEGRATE_NEW},
-    {IDC_REUSE_WINDOW,8,L"ReuseWindow"},
-    {IDC_LOCATE_TAB,16,L"SingleFileInstance"}
-  };
   if (message == WM_INITDIALOG) {
-    DWORD saved = GetWindowsIntegration();
-    for (int index = 0; index < COUNTOF(options); ++index) {
-      int control = options[index].control;
-      if (options[index].setting) {
-        EnableWindow(GetDlgItem(hwnd,control),*szIniFile || *szIniFile2);
-        if (*szIniFile && IniGetInt(L"Settings2",options[index].setting,0)) saved |= options[index].flag;
-      }
-      CheckDlgButton(hwnd,control,(saved & options[index].flag) ? BST_CHECKED : BST_UNCHECKED);
-    }
-    SetWindowLongPtr(hwnd,DWLP_USER,saved);
+    LoadIntegrationOptions(hwnd);
     CenterDlgInParent(hwnd);
     return TRUE;
   }
@@ -1423,22 +1441,27 @@ INT_PTR CALLBACK WindowsIntegrationDlgProc(HWND hwnd,UINT message,WPARAM wParam,
 
   DWORD saved = GetWindowLongPtr(hwnd,DWLP_USER);
   DWORD enabled = 0;
-  for (int index = 0; index < COUNTOF(options); ++index) {
-    if (IsDlgButtonChecked(hwnd,options[index].control)) enabled |= options[index].flag;
+  for (int index = 0; index < COUNTOF(integrationOptions); ++index) {
+    if (IsDlgButtonChecked(hwnd,integrationOptions[index].control)) enabled |= integrationOptions[index].flag;
   }
   DWORD changes = saved ^ enabled;
   const DWORD shell = INTEGRATE_OPENWITH | INTEGRATE_CONTEXT | INTEGRATE_NEW;
-  HANDLE transaction = NULL;
-  LONG error = ERROR_SUCCESS;
-  if (changes & shell) {
-    transaction = CreateTransaction(NULL,NULL,0,0,0,0,NULL);
-    if (transaction == INVALID_HANDLE_VALUE) {
-      MsgBox(MBWARN,IDS_INTEGRATION_FAILED,GetLastError());
-      return TRUE;
+  WCHAR report[768] = L"";
+  DWORD applied = 0;
+  for (int index = 0; index < COUNTOF(integrationOptions); ++index) {
+    DWORD flag = integrationOptions[index].flag;
+    if (!((changes | enabled) & flag & shell)) continue;
+    LONG error = SetWindowsIntegration(flag,(enabled & flag) != 0);
+    if (error) {
+      IntegrationError(report,integrationOptions[index].label,error);
+      continue;
     }
-    error = SetWindowsIntegration(transaction,changes & shell,enabled & shell);
+    applied |= flag;
   }
-  if (!error && (changes & ~shell) && !*szIniFile) {
+  if (applied) SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,NULL,NULL);
+
+  LONG error = ERROR_SUCCESS;
+  if ((changes & ~shell) && !*szIniFile) {
     if (!CreateIniFileEx(szIniFile2)) error = dwLastIOError;
     if (!error) {
       lstrcpy(szIniFile,szIniFile2);
@@ -1446,29 +1469,35 @@ INT_PTR CALLBACK WindowsIntegrationDlgProc(HWND hwnd,UINT message,WPARAM wParam,
     }
   }
   DWORD written = 0;
-  for (int index = 0; !error && index < COUNTOF(options); ++index) {
-    DWORD flag = options[index].flag;
-    if (!options[index].setting || !(changes & flag)) continue;
-    if (!IniSetInt(L"Settings2",options[index].setting,(enabled & flag) != 0)) {
+  for (int index = 0; !error && index < COUNTOF(integrationOptions); ++index) {
+    DWORD flag = integrationOptions[index].flag;
+    if (!integrationOptions[index].setting || !(changes & flag)) continue;
+    if (!IniSetInt(L"Settings2",integrationOptions[index].setting,(enabled & flag) != 0)) {
       error = GetLastError();
       break;
     }
     written |= flag;
   }
-  if (transaction) {
-    if (!error && !CommitTransaction(transaction)) error = GetLastError();
-    if (error) RollbackTransaction(transaction);
-    CloseHandle(transaction);
-  }
   if (error) {
-    for (int index = 0; index < COUNTOF(options); ++index) {
-      if (written & options[index].flag)
-        IniSetInt(L"Settings2",options[index].setting,(saved & options[index].flag) != 0);
+    for (int index = 0; index < COUNTOF(integrationOptions); ++index) {
+      if (written & integrationOptions[index].flag)
+        IniSetInt(L"Settings2",integrationOptions[index].setting,(saved & integrationOptions[index].flag) != 0);
     }
-    MsgBox(MBWARN,error == ERROR_ALREADY_EXISTS ? IDS_INTEGRATION_CONFLICT : IDS_INTEGRATION_FAILED,error);
+    IntegrationError(report,IDS_INTEGRATION_OPENING,error);
+  }
+  if (*report) {
+    LoadIntegrationOptions(hwnd);
+    if (applied || (!error && written)) {
+      WCHAR partial[96];
+      GetString(IDS_INTEGRATION_PARTIAL,partial,COUNTOF(partial));
+      lstrcat(report,L"\n\n");
+      lstrcat(report,partial);
+    }
+    WCHAR title[64];
+    GetWindowText(hwnd,title,COUNTOF(title));
+    MessageBox(hwnd,report,title,MB_OK | MB_ICONWARNING);
     return TRUE;
   }
-  if (changes & shell) SHChangeNotify(SHCNE_ASSOCCHANGED,SHCNF_IDLIST,NULL,NULL);
   EndDialog(hwnd,IDOK);
   return TRUE;
 }
