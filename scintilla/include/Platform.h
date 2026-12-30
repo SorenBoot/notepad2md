@@ -514,6 +514,7 @@ public:
 	static bool IsDBCSLeadByte(int codePage, char ch);
 	static int DBCSCharLength(int codePage, const char *s);
 	static int DBCSCharMaxLength();
+	static int CharacterCode(int codePage, const char *s, int length);
 
 	// These are utility functions not really tied to a platform
 	static int Minimum(int a, int b);

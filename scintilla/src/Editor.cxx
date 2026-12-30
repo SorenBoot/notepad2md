@@ -97,6 +97,54 @@ static inline bool IsAllSpacesOrTabs(char *s, unsigned int len) {
 	return true;
 }
 
+enum WordWrapClass {
+	wrapIdeographic = 1,
+	wrapOpening = 2,
+	wrapClosing = 4,
+	wrapCombining = 8,
+	wrapNonBreaking = 16
+};
+
+static int ClassifyWordWrapCharacter(int character) {
+	const int ideographic = ((character >= 0x2e80 && character <= 0xa4cf) ||
+		(character >= 0xac00 && character <= 0xd7a3) ||
+		(character >= 0xf900 && character <= 0xfaff) ||
+		(character >= 0xff01 && character <= 0xff60) ||
+		(character >= 0xff66 && character <= 0xffdc) ||
+		(character >= 0x20000 && character <= 0x3ffff)) ? wrapIdeographic : 0;
+	switch (character) {
+	case '(': case '[': case '{':
+	case 0x2018: case 0x201c:
+	case 0x3008: case 0x300a: case 0x300c: case 0x300e: case 0x3010:
+	case 0x3014: case 0x3016: case 0x3018: case 0x301a: case 0x301d:
+	case 0xff08: case 0xff3b: case 0xff5b: case 0xff5f: case 0xff62:
+		return ideographic | wrapOpening;
+	case ')': case ']': case '}': case ',': case '.': case ':': case ';':
+	case '!': case '?': case '%':
+	case 0x2019: case 0x201d: case 0x2026:
+	case 0x3001: case 0x3002: case 0x3009: case 0x300b: case 0x300d:
+	case 0x300f: case 0x3011: case 0x3015: case 0x3017: case 0x3019:
+	case 0x301b: case 0x301e: case 0x301f:
+	case 0xff01: case 0xff05: case 0xff09: case 0xff0c: case 0xff0e:
+	case 0xff1a: case 0xff1b: case 0xff1f: case 0xff3d: case 0xff5d:
+	case 0xff60: case 0xff63: case 0xff64:
+		return ideographic | wrapClosing;
+	case 0x00a0: case 0x2007: case 0x200d: case 0x202f: case 0x2060: case 0xfeff:
+		return wrapNonBreaking;
+	}
+	if ((character >= 0x0300 && character <= 0x036f) ||
+		(character >= 0x1ab0 && character <= 0x1aff) ||
+		(character >= 0x1dc0 && character <= 0x1dff) ||
+		(character >= 0x20d0 && character <= 0x20ff) ||
+		(character >= 0x302a && character <= 0x302f) ||
+		(character >= 0x3099 && character <= 0x309a) ||
+		(character >= 0xfe00 && character <= 0xfe0f) ||
+		(character >= 0xfe20 && character <= 0xfe2f) ||
+		(character >= 0xe0100 && character <= 0xe01ef))
+		return wrapCombining;
+	return ideographic;
+}
+
 Editor::Editor() {
 	ctrlID = 0;
 
@@ -2188,6 +2236,11 @@ void Editor::LayoutLine(int line, Surface *surface, ViewStyle &vstyle, LineLayou
 			int lastGoodBreak = 0;
 			int lastLineStart = 0;
 			int startOffset = 0;
+			int indentEnd = 0;
+			while (indentEnd < ll->numCharsInLine && IsSpaceOrTab(ll->chars[indentEnd]))
+				indentEnd++;
+			int nextCharacter = 0;
+			int previousWrapClass = 0;
 			int p = 0;
 			while (p < ll->numCharsInLine) {
 				if ((ll->positions[p + 1] - startOffset) >= width) {
@@ -2196,6 +2249,23 @@ void Editor::LayoutLine(int line, Surface *surface, ViewStyle &vstyle, LineLayou
 						if (p > 0) {
 							lastGoodBreak = pdoc->MovePositionOutsideChar(p + posLineStart, -1)
 							        - posLineStart;
+						}
+						if (wrapState == eWrapWord) {
+							while (lastGoodBreak > lastLineStart) {
+								const int before = pdoc->NextPosition(posLineStart + lastGoodBreak, -1) - posLineStart;
+								const int after = Platform::Minimum(ll->numCharsInLine,
+									pdoc->NextPosition(posLineStart + lastGoodBreak, 1) - posLineStart);
+								const int beforeClass = ClassifyWordWrapCharacter(Platform::CharacterCode(
+									pdoc->dbcsCodePage, ll->chars + before, lastGoodBreak - before));
+								const int afterClass = ClassifyWordWrapCharacter(Platform::CharacterCode(
+									pdoc->dbcsCodePage, ll->chars + lastGoodBreak, after - lastGoodBreak));
+								if (!(beforeClass & (wrapOpening | wrapNonBreaking)) &&
+									!(afterClass & (wrapClosing | wrapCombining | wrapNonBreaking)))
+									break;
+								if (before <= lastLineStart)
+									break;
+								lastGoodBreak = before;
+							}
 						}
 						if (lastGoodBreak == lastLineStart) {
 							// Ensure at least one character on line.
@@ -2210,6 +2280,11 @@ void Editor::LayoutLine(int line, Surface *surface, ViewStyle &vstyle, LineLayou
 					// take into account the space for start wrap mark and indent
 					startOffset -= ll->wrapIndent;
 					p = lastGoodBreak + 1;
+					if (wrapState == eWrapWord) {
+						p = lastGoodBreak;
+						nextCharacter = p;
+						previousWrapClass = 0;
+					}
 					continue;
 				}
 				if (p > 0) {
@@ -2218,11 +2293,21 @@ void Editor::LayoutLine(int line, Surface *surface, ViewStyle &vstyle, LineLayou
 						        - posLineStart;
 						p = pdoc->MovePositionOutsideChar(p + 1 + posLineStart, 1) - posLineStart;
 						continue;
-					} else if (ll->styles[p] != ll->styles[p - 1]) {
-						lastGoodBreak = p;
-					} else if (IsSpaceOrTab(ll->chars[p - 1]) && !IsSpaceOrTab(ll->chars[p])) {
-						lastGoodBreak = p;
 					}
+				}
+				if (wrapState == eWrapWord && p == nextCharacter) {
+					nextCharacter = Platform::Minimum(ll->numCharsInLine,
+						pdoc->NextPosition(posLineStart + p, 1) - posLineStart);
+					const int wrapClass = ClassifyWordWrapCharacter(Platform::CharacterCode(
+						pdoc->dbcsCodePage, ll->chars + p, nextCharacter - p));
+					// Leading indentation must stay with the first text, not form a blank row.
+					if (p > indentEnd && p > lastLineStart && !IsSpaceOrTab(ll->chars[p]) &&
+						!(previousWrapClass & (wrapOpening | wrapNonBreaking)) &&
+						!(wrapClass & (wrapClosing | wrapCombining | wrapNonBreaking)) &&
+						(ll->styles[p] != ll->styles[p - 1] || IsSpaceOrTab(ll->chars[p - 1]) ||
+						((previousWrapClass | wrapClass) & wrapIdeographic)))
+						lastGoodBreak = p;
+					previousWrapClass = wrapClass;
 				}
 				p++;
 			}

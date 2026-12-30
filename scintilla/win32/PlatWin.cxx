@@ -2248,6 +2248,18 @@ int Platform::DBCSCharMaxLength() {
 	return 2;
 }
 
+int Platform::CharacterCode(int codePage, const char *s, int length) {
+	if (length == 1)
+		return static_cast<unsigned char>(s[0]);
+	wchar_t character[2];
+	const int count = codePage == CP_UTF8 && length == UTF8CharLength(static_cast<unsigned char>(s[0])) ?
+		UTF16FromUTF8(s, length, character, 2) :
+		::MultiByteToWideChar(codePage, 0, s, length, character, 2);
+	if (count == 2)
+		return 0x10000 + ((character[0] - 0xd800) << 10) + character[1] - 0xdc00;
+	return count == 1 ? character[0] : 0xfffd;
+}
+
 // These are utility functions not really tied to a platform
 
 int Platform::Minimum(int a, int b) {
