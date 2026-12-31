@@ -2,6 +2,17 @@
 
 本项目沿用 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.1.2](https://github.com/SorenBoot/notepad2md/releases/tag/v0.1.2) - 2026-12-31
+
+### 新增
+
+- **多标签开关**：在「设置 → 启用多标签」中取消勾选，新建文档或打开其他文件时就会另开窗口。已有标签仍可切换，关到只剩一个时自动隐藏标签栏。重启后保留选择，默认开启（[Issue #2](https://github.com/SorenBoot/notepad2md/issues/2)）。
+
+### 修复
+
+- **自动换行**：修复段首缩进单独占一行，以及中文与英文、数字混排时行尾留下大片空白的问题（[Issue #3](https://github.com/SorenBoot/notepad2md/issues/3)）。
+- **Windows 集成**：升级或移动便携版后，可在「设置 → Windows 集成」中勾选「打开方式」或右键编辑，点「确定」更新旧路径。已勾选的项目也会补齐缺失的注册项，不改变默认应用（[Issue #4](https://github.com/SorenBoot/notepad2md/issues/4)）。
+
 ## [0.1.1] - 2026-12-29
 
 ### 新增
